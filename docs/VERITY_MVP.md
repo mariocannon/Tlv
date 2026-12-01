@@ -113,3 +113,9 @@ In CardForge, **Check** shows the server's reasoning for any tag: verdict, count
 - `./run-tests.sh` runs everything: CardForge's original 159 checks, 19 NTAG 424 DNA checks (EV2 session keys and the SUN example from AN12196, then encode → tap → reset on a simulated tag), the server's TypeScript crypto tests, and a cross-check that a Java-encoded tap verifies with the server code.
 - The edge functions are `supabase/functions/verify` (public) and `supabase/functions/encoder` (staff JWT). The schema is in `supabase/migrations/`.
 - Tag layout: K0 app master (per tag), K1 SUN meta-read (per brand), K2 SUN MAC (per tag), K3/K4 locked. The NDEF file is read-free and write-K0, with UID + counter mirrored inside encrypted PICCData and a MAC over an empty input.
+
+### Grey market: real products in the wrong country
+
+Dashboard → **Markets and grey market**. Add a market for a brand with its countries as 2-letter codes (for example *Oceania: NZ, AU*), and optionally its authorised stockists. By default every batch may be sold in all of its brand's markets; tick boxes under *Where each batch may be sold* to limit a batch.
+
+When a **genuine** tag is scanned by a shopper in a country outside its batch's markets, the shopper still sees *Genuine* (the product is real), and the brand gets a **grey-market alert** naming the country and the allowed markets, at most one per tag per day. The country comes from the phone's time zone, not GPS, so a traveller or a phone set to another zone can trigger one. Treat alerts as leads, not proof. Brands with no markets set never get grey-market alerts.

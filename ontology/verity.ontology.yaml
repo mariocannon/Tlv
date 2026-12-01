@@ -5,7 +5,7 @@
 # gen.mjs turns this file into TypeScript and Java types, docs with a diagram, the graph SQL
 # and a drift check against the live database. Edit this file, never the generated ones.
 #
-# Property types: uuid, text, int, bigint, bool, timestamptz.
+# Property types: uuid, text, text[], int, bigint, bool, timestamptz.
 # `enum:` names an enum below. `db_check: true` means the database enforces the enum with a
 # CHECK constraint, and the drift check verifies every value is allowed there.
 # `planned: true` objects and links are design only: they have no table yet and are skipped
@@ -19,7 +19,7 @@ enums:
   Chip: [ntag424, ntag21x, ultralight, virtual]
   Verdict: [GENUINE, REPLAYED, FORGED, UNKNOWN_TAG, CANCELLED_TAG, BROKEN_LINK]
   ScanSource: [shopper, qc]
-  AlertRule: [replay, forgery, unknown, cancelled, two_places]
+  AlertRule: [replay, forgery, unknown, cancelled, two_places, grey_market]
   Severity: [high, medium, low]
   AlertStatus: [open, resolved]
   LeadStatus: [new, contacted, pilot, declined]
@@ -100,6 +100,8 @@ objects:
       verdict: { type: text, required: true, enum: Verdict }
       source: { type: text, required: true, enum: ScanSource, db_check: true }
       place: { type: text, describe: "City from the phone's time zone, e.g. Auckland" }
+      tz: { type: text, describe: "The phone's IANA time zone, e.g. Pacific/Auckland" }
+      country: { type: text, describe: "ISO 3166 country code worked out from tz, e.g. NZ" }
       user_agent: { type: text }
       created_at: { type: timestamptz, required: true }
 
@@ -142,19 +144,30 @@ objects:
       message: { type: text }
       status: { type: text, required: true, enum: LeadStatus, db_check: true }
 
-  # Planned: the distribution map that grey-market rules will check scans against.
+  # The distribution map that the grey-market rule checks genuine scans against.
   Region:
-    planned: true
-    describe: An area a brand sells into, such as New Zealand or Guangdong.
+    table: regions
+    describe: A market a brand sells into, as a set of countries, such as Oceania = NZ and AU.
     title: name
     properties:
       id: { type: uuid, required: true }
       brand_id: { type: uuid, required: true }
       name: { type: text, required: true }
-      places: { type: text, describe: "Time-zone cities that count as inside this region" }
+      countries: { type: "text[]", required: true, describe: "ISO 3166 country codes, e.g. {NZ,AU}" }
+      created_at: { type: timestamptz, required: true }
+
+  BatchRegion:
+    table: batch_regions
+    describe: Limits a batch to some of its brand's regions. A batch with none is allowed in all of them.
+    title: id
+    properties:
+      id: { type: uuid, required: true }
+      batch_id: { type: uuid, required: true }
+      region_id: { type: uuid, required: true }
+      created_at: { type: timestamptz, required: true }
 
   Stockist:
-    planned: true
+    table: stockists
     describe: An authorised seller of a brand's products in a region.
     title: name
     properties:
@@ -163,6 +176,7 @@ objects:
       region_id: { type: uuid, required: true }
       name: { type: text, required: true }
       url: { type: text }
+      created_at: { type: timestamptz, required: true }
 
 # Links follow foreign keys: `from.prop` points at `to`. `verb` reads from -> to, `inverse` to -> from.
 links:
@@ -178,9 +192,11 @@ links:
   - { from: Alert, prop: scan_id, to: Scan, verb: raised by, inverse: raised }
   - { from: Alert, prop: tag_id, to: Tag, verb: about tag, inverse: has alerts }
   - { from: Alert, prop: brand_id, to: Brand, verb: for brand, inverse: has alerts }
-  - { from: Region, prop: brand_id, to: Brand, verb: market of, inverse: sells into, planned: true }
-  - { from: Stockist, prop: region_id, to: Region, verb: sells in, inverse: has stockists, planned: true }
-  - { from: Stockist, prop: brand_id, to: Brand, verb: stocks, inverse: has stockists, planned: true }
+  - { from: Region, prop: brand_id, to: Brand, verb: market of, inverse: sells into }
+  - { from: BatchRegion, prop: batch_id, to: Batch, verb: limits, inverse: sold in }
+  - { from: BatchRegion, prop: region_id, to: Region, verb: allows, inverse: allowed for }
+  - { from: Stockist, prop: region_id, to: Region, verb: sells in, inverse: has stockists }
+  - { from: Stockist, prop: brand_id, to: Brand, verb: stocks, inverse: has stockists }
 
 # Who may change what. `by` is the only actor allowed; `via` is where it is implemented.
 actions:
@@ -189,6 +205,8 @@ actions:
   - { name: cancel_tag, on: Tag, by: staff, via: "dashboard", effect: "status -> cancelled; future scans show CANCELLED_TAG and raise a cancelled alert" }
   - { name: record_scan, on: Scan, by: verify function, via: "verify", effect: "Inserts a scan; may raise alerts; GENUINE shopper scans move last_ctr and scan_count" }
   - { name: resolve_alert, on: Alert, by: staff, via: "dashboard", effect: "status -> resolved" }
+  - { name: set_markets, on: Region, by: staff, via: "dashboard", effect: "Adds or edits a region's countries, and which regions each batch is sold in" }
+  - { name: manage_stockists, on: Stockist, by: staff, via: "dashboard", effect: "Adds or removes an authorised stockist in a region" }
   - { name: apply_for_pilot, on: PilotLead, by: anyone, via: "landing page form", effect: "Inserts a lead with status new" }
   - { name: update_lead, on: PilotLead, by: staff, via: "dashboard", effect: "status -> contacted / pilot / declined" }
 
@@ -212,3 +230,13 @@ derived:
       left join public.tags t on t.batch_id = b.id
       left join public.scans s on s.tag_id = t.id
       group by b.id, b.code, b.brand_id
+  - name: grey_market_scans
+    describe: Genuine shopper scans from a country outside every market the tag's batch is sold in.
+    sql: |
+      select s.id as scan_id, s.created_at, s.brand_id, s.tag_id, t.batch_id, s.country, s.place,
+             public.market_countries(t.batch_id) as allowed
+      from public.scans s
+      join public.tags t on t.id = s.tag_id
+      where s.verdict = 'GENUINE' and s.source = 'shopper' and s.country is not null
+        and cardinality(public.market_countries(t.batch_id)) > 0
+        and not (s.country = any (public.market_countries(t.batch_id)))

@@ -21,7 +21,7 @@ const src = readFileSync(join(here, "verity.ontology.yaml"), "utf8");
 const O = parse(src);
 
 // ---------------------------------------------------------------- validate
-const TYPES = { uuid: "uuid", text: "text", int: "integer", bigint: "bigint", bool: "boolean", timestamptz: "timestamp with time zone" };
+const TYPES = { uuid: "uuid", text: "text", "text[]": "ARRAY", int: "integer", bigint: "bigint", bool: "boolean", timestamptz: "timestamp with time zone" };
 const errors = [];
 const objs = O.objects ?? {};
 const enums = O.enums ?? {};
@@ -58,7 +58,7 @@ const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 // ---------------------------------------------------------------- TypeScript
 function ts() {
-  const tsType = { uuid: "string", text: "string", int: "number", bigint: "number", bool: "boolean", timestamptz: "string" };
+  const tsType = { uuid: "string", text: "string", "text[]": "string[]", int: "number", bigint: "number", bool: "boolean", timestamptz: "string" };
   let out = `// ${HEADER("").trim()}\n\n`;
   for (const [n, vals] of Object.entries(enums)) {
     out += `export const ${n} = ${JSON.stringify(vals)} as const;\nexport type ${n} = (typeof ${n})[number];\n\n`;
@@ -101,7 +101,7 @@ function md() {
   out += `Objects, links, actions and derived facts. Objects marked *planned* have no table yet.\n\n## Diagram\n\n\`\`\`mermaid\nerDiagram\n`;
   for (const [n, o] of Object.entries(objs)) {
     out += `    ${n} {\n`;
-    for (const [p, d] of Object.entries(o.properties)) out += `        ${d.type} ${p}${p === o.key ? " PK" : ""}\n`;
+    for (const [p, d] of Object.entries(o.properties)) out += `        ${d.type.replace("[]", "_list")} ${p}${p === o.key ? " PK" : ""}\n`;
     out += `    }\n`;
   }
   for (const l of O.links ?? []) {

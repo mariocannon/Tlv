@@ -73,7 +73,8 @@ public final class Ontology {
         FORGERY("forgery"),
         UNKNOWN("unknown"),
         CANCELLED("cancelled"),
-        TWO_PLACES("two_places");
+        TWO_PLACES("two_places"),
+        GREY_MARKET("grey_market");
 
         public final String value;
         AlertRule(String value) { this.value = value; }
@@ -141,5 +142,8 @@ public final class Ontology {
         public static final String ALERT = "alerts";
         public static final String STAFF = "staff";
         public static final String PILOTLEAD = "pilot_leads";
+        public static final String REGION = "regions";
+        public static final String BATCHREGION = "batch_regions";
+        public static final String STOCKIST = "stockists";
     }
 }

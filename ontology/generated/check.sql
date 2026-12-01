@@ -47,6 +47,8 @@ with expected (table_name, column_name, data_type, is_nullable) as (values
   ('scans', 'verdict', 'text', 'NO'),
   ('scans', 'source', 'text', 'NO'),
   ('scans', 'place', 'text', 'YES'),
+  ('scans', 'tz', 'text', 'YES'),
+  ('scans', 'country', 'text', 'YES'),
   ('scans', 'user_agent', 'text', 'YES'),
   ('scans', 'created_at', 'timestamp with time zone', 'NO'),
   ('alerts', 'id', 'uuid', 'NO'),
@@ -68,7 +70,22 @@ with expected (table_name, column_name, data_type, is_nullable) as (values
   ('pilot_leads', 'product', 'text', 'YES'),
   ('pilot_leads', 'volume', 'text', 'YES'),
   ('pilot_leads', 'message', 'text', 'YES'),
-  ('pilot_leads', 'status', 'text', 'NO')
+  ('pilot_leads', 'status', 'text', 'NO'),
+  ('regions', 'id', 'uuid', 'NO'),
+  ('regions', 'brand_id', 'uuid', 'NO'),
+  ('regions', 'name', 'text', 'NO'),
+  ('regions', 'countries', 'ARRAY', 'NO'),
+  ('regions', 'created_at', 'timestamp with time zone', 'NO'),
+  ('batch_regions', 'id', 'uuid', 'NO'),
+  ('batch_regions', 'batch_id', 'uuid', 'NO'),
+  ('batch_regions', 'region_id', 'uuid', 'NO'),
+  ('batch_regions', 'created_at', 'timestamp with time zone', 'NO'),
+  ('stockists', 'id', 'uuid', 'NO'),
+  ('stockists', 'brand_id', 'uuid', 'NO'),
+  ('stockists', 'region_id', 'uuid', 'NO'),
+  ('stockists', 'name', 'text', 'NO'),
+  ('stockists', 'url', 'text', 'YES'),
+  ('stockists', 'created_at', 'timestamp with time zone', 'NO')
 ), actual as (
   select table_name::text, column_name::text, data_type::text, is_nullable::text
   from information_schema.columns

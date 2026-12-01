@@ -4,6 +4,7 @@
 // scan is logged as a staff check rather than a shopper scan.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { hexToBytes, tagKeys, verifySun, type BrandKeys } from "../_shared/ntag.ts";
+import { countryFromZone } from "../_shared/tzcountry.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -38,6 +39,38 @@ function placeFromZone(tz: string | null): string | null {
   return city.length <= 40 ? city : null;
 }
 
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+const countryName = (cc: string) => { try { return regionNames.of(cc) ?? cc; } catch { return cc; } };
+
+/**
+ * Grey-market rule: a GENUINE scan from a country outside every market the tag's batch is sold in.
+ * Raises at most one grey_market alert per tag per 24 hours, and never for staff (qc) checks.
+ * Returns what it found so staff checks can show it.
+ */
+async function greyMarketCheck(o: {
+  brandId: string; tagId: string; batchId: string | null; uid: string; country: string | null;
+  place: string | null; scanId?: number; qc: boolean;
+}) {
+  if (!o.country || !o.batchId) return null;
+  const { data: allowed } = await db.rpc("market_countries", { p_batch_id: o.batchId });
+  const list = (allowed ?? []) as string[];
+  if (!list.length) return null; // brand hasn't set markets
+  const inside = list.includes(o.country);
+  if (!inside && !o.qc) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: recent } = await db.from("alerts").select("id")
+      .eq("tag_id", o.tagId).eq("rule", "grey_market").gte("created_at", since).limit(1);
+    if (!recent?.length) {
+      await db.from("alerts").insert({
+        brand_id: o.brandId, tag_id: o.tagId, scan_id: o.scanId ?? null, rule: "grey_market", severity: "medium",
+        message: `Genuine tag ${o.uid} was scanned in ${countryName(o.country)}${o.place ? ` (${o.place})` : ""}, ` +
+          `outside its markets: ${list.map(countryName).join(", ")}.`,
+      });
+    }
+  }
+  return { country: o.country, allowed: list, inside };
+}
+
 async function isStaff(authHeader: string | null): Promise<boolean> {
   if (!authHeader?.startsWith("Bearer ")) return false;
   const { data } = await db.auth.getUser(authHeader.slice(7));
@@ -52,7 +85,10 @@ Deno.serve(async (req) => {
   const q = req.method === "POST" ? new URLSearchParams(await req.json().then((b) => b ?? {}).catch(() => ({}))) : url.searchParams;
   const slug = (q.get("b") ?? "").toLowerCase();
   const p = q.get("p") ?? "", m = q.get("m") ?? "";
-  const place = placeFromZone(q.get("tz"));
+  const tzRaw = q.get("tz");
+  const place = placeFromZone(tzRaw);
+  const tz = place ? tzRaw : null;
+  const country = countryFromZone(tz);
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
   if (limited(ip)) return json({ verdict: "RATE_LIMITED" }, 429);
 
@@ -65,7 +101,7 @@ Deno.serve(async (req) => {
   if (sc && !slug) {
     if (!/^[0-9A-Z]{4,12}$/.test(sc)) return json({ verdict: "BROKEN_LINK", reason: "The link is incomplete." });
     const { data: st } = await db.from("tags")
-      .select("id, uid, status, scan_count, first_scan_at, brand_id, brands(name, accent, story, link_label, link_url), batches(product_id, products(name, details))")
+      .select("id, uid, status, scan_count, first_scan_at, brand_id, batch_id, brands(name, accent, story, link_label, link_url), batches(product_id, products(name, details))")
       .eq("short_code", sc).maybeSingle();
     if (!st) return json({ verdict: "UNKNOWN_TAG", reason: "No test tag has this code." });
     // deno-lint-ignore no-explicit-any
@@ -74,14 +110,15 @@ Deno.serve(async (req) => {
     const sProduct = sbat?.products ?? null;
     const ok = st.status === "active";
     const verdict = ok ? "GENUINE" : "CANCELLED_TAG";
-    await db.from("scans").insert({ brand_id: st.brand_id, verdict, source, place, uid: st.uid, tag_id: st.id,
-      product_id: sbat?.product_id ?? null, user_agent: (req.headers.get("user-agent") ?? "").slice(0, 200) });
+    const { data: sScan } = await db.from("scans").insert({ brand_id: st.brand_id, verdict, source, place, tz, country, uid: st.uid, tag_id: st.id,
+      product_id: sbat?.product_id ?? null, user_agent: (req.headers.get("user-agent") ?? "").slice(0, 200) }).select("id").single();
+    const sMarket = ok ? await greyMarketCheck({ brandId: st.brand_id, tagId: st.id, batchId: st.batch_id, uid: st.uid, country, place, scanId: sScan?.id, qc }) : null;
     if (ok && !qc) {
       const now = new Date().toISOString();
       await db.from("tags").update({ scan_count: st.scan_count + 1, last_scan_at: now, first_scan_at: st.first_scan_at ?? now }).eq("id", st.id);
     }
     return json({ verdict, brand: sOut, product: sProduct, scanCount: st.scan_count + (ok && !qc ? 1 : 0), testTag: true, staticTag: true,
-      ...(qc ? { tech: { uid: st.uid, chip: "ultralight", reason: ok ? "STATIC TEST TAG: no counter or signature, copies can't be detected." : `Tag status is ${st.status}.` } } : {}) });
+      ...(qc ? { tech: { uid: st.uid, chip: "ultralight", market: sMarket, reason: ok ? "STATIC TEST TAG: no counter or signature, copies can't be detected." : `Tag status is ${st.status}.` } } : {}) });
   }
 
   const { data: brand } = await db.from("brands")
@@ -97,7 +134,7 @@ Deno.serve(async (req) => {
 
   const record = async (verdict: string, extra: Record<string, unknown> = {}) => {
     const { data } = await db.from("scans").insert({
-      brand_id: brand.id, verdict, source, place,
+      brand_id: brand.id, verdict, source, place, tz, country,
       user_agent: (req.headers.get("user-agent") ?? "").slice(0, 200), ...extra,
     }).select("id").single();
     return data?.id as number | undefined;
@@ -115,7 +152,7 @@ Deno.serve(async (req) => {
     }
     const tuid = mm[1].toUpperCase(), tctr = parseInt(mm[2], 16);
     const { data: t } = await db.from("tags")
-      .select("id, status, chip, last_ctr, scan_count, batches(product_id, products(name, details))")
+      .select("id, status, chip, last_ctr, scan_count, batch_id, batches(product_id, products(name, details))")
       .eq("brand_id", brand.id).eq("uid", tuid).maybeSingle();
     // deno-lint-ignore no-explicit-any
     const tb = (t as any)?.batches ?? null;
@@ -138,9 +175,10 @@ Deno.serve(async (req) => {
       await alert("replay", "high", `An old link for test tag ${tuid} was opened again (counter ${tctr}, last accepted ${t.last_ctr}).`, id, t.id);
       return json({ verdict: "REPLAYED", brand: brandOut, product: tp, testTag: true, ...ttech({ reason: `Counter ${tctr} is not higher than the last accepted ${t.last_ctr}.` }) });
     }
-    await record("GENUINE", { uid: tuid, ctr: tctr, tag_id: t.id, product_id: tpid });
+    const tScan = await record("GENUINE", { uid: tuid, ctr: tctr, tag_id: t.id, product_id: tpid });
+    const tMarket = await greyMarketCheck({ brandId: brand.id, tagId: t.id, batchId: t.batch_id, uid: tuid, country, place, scanId: tScan, qc });
     return json({ verdict: "GENUINE", brand: brandOut, product: tp, scanCount: t.scan_count + (qc ? 0 : 1), testTag: true,
-      ...ttech({ reason: "TEST TAG: counter moved forward. No signature, so this is not proof of authenticity." }) });
+      ...ttech({ market: tMarket, reason: "TEST TAG: counter moved forward. No signature, so this is not proof of authenticity." }) });
   }
 
   // NTAG213/215/216 TEST tags: the tag mirrors "<UID>x<counter>" into u=. No signature, so this only
@@ -160,7 +198,7 @@ Deno.serve(async (req) => {
 
   const uid = sun.uid!;
   const { data: tag } = await db.from("tags")
-    .select("id, status, chip, last_ctr, scan_count, batches(product_id, products(name, details))")
+    .select("id, status, chip, last_ctr, scan_count, batch_id, batches(product_id, products(name, details))")
     .eq("brand_id", brand.id).eq("uid", uid).maybeSingle();
 
   // deno-lint-ignore no-explicit-any
@@ -205,5 +243,6 @@ Deno.serve(async (req) => {
     if (other) await alert("two_places", "medium", `Tag ${uid} scanned in ${other.place} and ${place} within an hour.`, scanId, tag.id);
   }
 
-  return json({ verdict: "GENUINE", brand: brandOut, product, scanCount, ...tech({ reason: "Signature valid and counter moved forward." }) });
+  const market = await greyMarketCheck({ brandId: brand.id, tagId: tag.id, batchId: tag.batch_id, uid, country, place, scanId, qc });
+  return json({ verdict: "GENUINE", brand: brandOut, product, scanCount, ...tech({ market, reason: "Signature valid and counter moved forward." }) });
 });

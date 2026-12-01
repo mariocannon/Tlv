@@ -85,6 +85,28 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
   <section class="kpis" id="kpis" aria-label="Key numbers"></section>
   <div class="card"><h2>Latest scans</h2><div class="tablewrap"><table><thead><tr><th>When</th><th>Result</th><th>Brand</th><th>Product</th><th>Tag</th><th>Counter</th><th>Where</th><th>Source</th></tr></thead><tbody id="scans"></tbody></table></div></div>
   <div class="card"><h2>Open alerts</h2><div class="tablewrap"><table><thead><tr><th>Severity</th><th>What happened</th><th>When</th><th></th></tr></thead><tbody id="alerts"></tbody></table></div></div>
+  <div class="card" id="marketsCard"><h2>Markets and grey market</h2>
+    <p class="muted">Set the countries each brand sells in. A genuine scan from any other country raises a grey-market alert (at most one per tag a day). Country comes from the shopper's phone time zone, never GPS.</p>
+    <form id="fMarket">
+      <label>Brand<select id="mBrand"></select></label>
+      <label>Market name<input id="mName" required maxlength="80" placeholder="Oceania"></label>
+      <label>Countries (2-letter codes)<input id="mCountries" required placeholder="NZ, AU" autocomplete="off"></label>
+      <button class="btn primary" type="submit">Add market</button>
+    </form>
+    <p class="muted" id="mPreview" aria-live="polite"></p>
+    <div class="tablewrap"><table><thead><tr><th>Brand</th><th>Market</th><th>Countries</th><th>Authorised stockists</th><th></th></tr></thead><tbody id="markets"></tbody></table></div>
+    <form id="fStockist" style="margin-top:14px">
+      <label>Market<select id="sRegion"></select></label>
+      <label>Stockist name<input id="sName" required maxlength="120" placeholder="Farro Fresh Grey Lynn"></label>
+      <label>Website<input id="sUrl" type="url" placeholder="https://"></label>
+      <button class="btn" type="submit">Add stockist</button>
+    </form>
+    <h3 style="margin:18px 0 6px;font-size:15px">Where each batch may be sold</h3>
+    <p class="muted">Untick everything to allow all of the brand's markets.</p>
+    <div class="tablewrap"><table><thead><tr><th>Batch</th><th>Brand</th><th>Product</th><th>Sold in</th></tr></thead><tbody id="batchMarkets"></tbody></table></div>
+    <h3 style="margin:18px 0 6px;font-size:15px">Genuine scans outside their markets</h3>
+    <div class="tablewrap"><table><thead><tr><th>When</th><th>Brand</th><th>Batch</th><th>Scanned in</th><th>Sold in</th></tr></thead><tbody id="grey"></tbody></table></div>
+  </div>
   <div class="card"><h2>Tags</h2><p class="muted">Tags appear here once CardForge encodes them. Counter is the highest tap accepted so far.</p><div class="tablewrap"><table><thead><tr><th>Tag UID</th><th>Brand</th><th>Batch</th><th>Status</th><th>Counter</th><th>Scans</th><th>Last scan</th><th></th></tr></thead><tbody id="tags"></tbody></table></div></div>
   <div class="card"><h2>Pilot applications</h2><p class="muted">From the form on the landing page.</p><div class="tablewrap"><table><thead><tr><th>When</th><th>Name</th><th>Company</th><th>Email</th><th>Product</th><th>Units / month</th><th>Notes</th><th>Status</th></tr></thead><tbody id="leads"></tbody></table></div></div>
   <div class="card" id="testCard"><h2>Test tags (no hardware)</h2>
@@ -128,18 +150,29 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
   var when = function (t) { return t ? new Date(t).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "—"; };
   var LABEL = { GENUINE: "Genuine", REPLAYED: "Copied link", FORGED: "Forged", UNKNOWN_TAG: "Unknown tag", CANCELLED_TAG: "Cancelled tag", BROKEN_LINK: "Broken link" };
   var timer = null;
+  var regionName = (function () { try { var d = new Intl.DisplayNames(["en"], { type: "region" }); return function (c) { try { return d.of(c) || c; } catch (_) { return c; } }; } catch (_) { return function (c) { return c; }; } })();
+  var countryList = function (arr) { return (arr || []).map(regionName).join(", "); };
+  function parseCountries(text) {
+    var codes = String(text || "").toUpperCase().split(/[^A-Z]+/).filter(Boolean), bad = [];
+    codes = codes.filter(function (c, i) { if (c.length !== 2 || regionName(c) === c) { bad.push(c); return false; } return codes.indexOf(c) === i; });
+    return { codes: codes, bad: bad };
+  }
 
   function fail(e) { $("appErr").textContent = e && e.message ? e.message : String(e || ""); }
 
   async function load() {
     var r = await Promise.all([
-      sb.from("scans").select("created_at, verdict, uid, ctr, place, source, brands(name), products(name)").order("created_at", { ascending: false }).limit(25),
+      sb.from("scans").select("created_at, verdict, uid, ctr, place, country, source, brands(name), products(name)").order("created_at", { ascending: false }).limit(25),
       sb.from("alerts").select("id, severity, message, created_at").eq("status", "open").order("created_at", { ascending: false }).limit(25),
       sb.from("tags").select("id, uid, status, chip, is_virtual, virtual_ctr, last_ctr, scan_count, last_scan_at, brands(name), batches(code)").order("encoded_at", { ascending: false }).limit(100),
       sb.from("scans").select("verdict", { count: "exact", head: false }).eq("source", "shopper"),
       sb.from("brands").select("id, name, slug").order("created_at"),
       sb.from("batches").select("id, code, brands(name, slug), products(name)").order("created_at", { ascending: false }),
-      sb.from("pilot_leads").select("id, created_at, name, email, company, product, volume, message, status").order("created_at", { ascending: false }).limit(100)
+      sb.from("pilot_leads").select("id, created_at, name, email, company, product, volume, message, status").order("created_at", { ascending: false }).limit(100),
+      sb.from("regions").select("id, brand_id, name, countries, stockists(id, name, url)").order("created_at"),
+      sb.from("batch_regions").select("batch_id, region_id"),
+      sb.from("ontology_grey_market_scans").select("scan_id, created_at, brand_id, batch_id, country, place, allowed").order("created_at", { ascending: false }).limit(25),
+      sb.from("batches").select("id, code, brand_id, brands(name, slug), products(name)").order("created_at", { ascending: false })
     ]);
     for (var i = 0; i < r.length; i++) if (r[i].error) return fail(r[i].error);
     var scans = r[0].data, alerts = r[1].data, tags = r[2].data, all = r[3].data, brands = r[4].data, batches = r[5].data.filter(function (b) { return !b.brands || b.brands.slug !== "selftest"; });
@@ -151,7 +184,7 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
       '<div class="kpi' + (alerts.length ? " alert" : "") + '"><span>Open alerts</span><b>' + alerts.length + '</b></div>';
     $("scans").innerHTML = scans.length ? scans.map(function (s) {
       return '<tr><td>' + when(s.created_at) + '</td><td><span class="pill ' + s.verdict + '">' + (LABEL[s.verdict] || s.verdict) + '</span></td><td>' + esc(s.brands && s.brands.name) + '</td><td>' + esc(s.products ? s.products.name : "—") +
-        '</td><td class="mono">' + esc(s.uid || "—") + '</td><td class="mono">' + (s.ctr == null ? "—" : s.ctr) + '</td><td>' + esc(s.place || "—") + '</td><td><span class="pill ' + s.source + '">' + (s.source === "qc" ? "Staff check" : "Shopper") + '</span></td></tr>';
+        '</td><td class="mono">' + esc(s.uid || "—") + '</td><td class="mono">' + (s.ctr == null ? "—" : s.ctr) + '</td><td>' + esc(s.place ? s.place + (s.country ? ", " + s.country : "") : "—") + '</td><td><span class="pill ' + s.source + '">' + (s.source === "qc" ? "Staff check" : "Shopper") + '</span></td></tr>';
     }).join("") : '<tr><td colspan="8" class="muted">No scans yet. Encode a tag in CardForge and tap it with any phone.</td></tr>';
     $("alerts").innerHTML = alerts.length ? alerts.map(function (a) {
       return '<tr><td><span class="pill ' + a.severity + '">' + a.severity + '</span></td><td>' + esc(a.message) + '</td><td>' + when(a.created_at) + '</td><td><button class="btn" data-resolve="' + a.id + '" type="button">Resolve</button></td></tr>';
@@ -167,6 +200,7 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
       var opts = ["new", "contacted", "pilot", "declined"].map(function (o) { return '<option' + (o === l.status ? " selected" : "") + '>' + o + '</option>'; }).join("");
       return '<tr><td>' + when(l.created_at) + '</td><td>' + esc(l.name) + '</td><td>' + esc(l.company) + '</td><td><a href="mailto:' + esc(l.email) + '">' + esc(l.email) + '</a></td><td>' + esc(l.product || "—") + '</td><td>' + esc(l.volume || "—") + '</td><td>' + esc(l.message || "") + '</td><td><select data-lead="' + l.id + '">' + opts + '</select></td></tr>';
     }).join("") : '<tr><td colspan="8" class="muted">No applications yet. Share the landing page to get some.</td></tr>';
+    renderMarkets(brands, r[7].data, r[8].data, r[9].data, r[10].data.filter(function (b) { return !b.brands || b.brands.slug !== "selftest"; }));
     var vt = tags.filter(function (t) { return t.is_virtual; });
     $("vtags").innerHTML = vt.length ? vt.map(function (t) {
       return '<tr><td class="mono">' + t.uid + '</td><td>' + esc(t.brands && t.brands.name) + '</td><td class="mono">' + esc(t.batches && t.batches.code) + '</td><td class="mono">' + t.virtual_ctr + '</td><td class="mono">' + (t.last_ctr < 0 ? "—" : t.last_ctr) +
@@ -179,6 +213,80 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     $("pBrand").innerHTML = brands.filter(function (b) { return b.slug !== "selftest"; }).map(function (b) { return '<option value="' + b.id + '">' + esc(b.name) + '</option>'; }).join("");
     if (cur) $("pBrand").value = cur;
   }
+
+  function renderMarkets(brands, regions, links, grey, batches) {
+    var brandName = {}; brands.forEach(function (b) { brandName[b.id] = b.name; });
+    var batchCode = {}; batches.forEach(function (b) { batchCode[b.id] = b.code; });
+    var visible = brands.filter(function (b) { return b.slug !== "selftest"; });
+    var keep = function (id, html) { var el = $(id), cur = el.value; el.innerHTML = html; if (cur) el.value = cur; };
+    keep("mBrand", visible.map(function (b) { return '<option value="' + b.id + '">' + esc(b.name) + '</option>'; }).join(""));
+    var shown = regions.filter(function (r) { return brandName[r.brand_id] && visible.some(function (b) { return b.id === r.brand_id; }); });
+    keep("sRegion", shown.length ? shown.map(function (r) { return '<option value="' + r.id + '">' + esc(r.name) + ' (' + esc(brandName[r.brand_id]) + ')</option>'; }).join("") : '<option value="">Add a market first</option>');
+    $("markets").innerHTML = shown.length ? shown.map(function (r) {
+      var st = (r.stockists || []).map(function (s) {
+        return '<span class="chip" style="margin:0 6px 4px 0;display:inline-flex;gap:6px;align-items:center">' + (s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.name) + '</a>' : esc(s.name)) +
+          ' <button type="button" class="btn" style="min-height:0;padding:0 6px" data-del-stockist="' + s.id + '" aria-label="Remove ' + esc(s.name) + '">×</button></span>';
+      }).join("");
+      return '<tr><td>' + esc(brandName[r.brand_id]) + '</td><td>' + esc(r.name) + '</td><td>' + esc(countryList(r.countries)) + '</td><td>' + (st || '<span class="muted">None yet</span>') +
+        '</td><td><button class="btn" type="button" data-del-region="' + r.id + '">Remove</button></td></tr>';
+    }).join("") : '<tr><td colspan="5" class="muted">No markets yet, so nothing counts as grey market. Add one above.</td></tr>';
+    $("batchMarkets").innerHTML = batches.length ? batches.map(function (b) {
+      var mine = shown.filter(function (r) { return r.brand_id === b.brand_id; });
+      var on = links.filter(function (l) { return l.batch_id === b.id; }).map(function (l) { return l.region_id; });
+      var boxes = mine.map(function (r) {
+        return '<label style="display:inline-flex;flex-direction:row;gap:6px;align-items:center;margin-right:14px;font-weight:400"><input type="checkbox" data-batch="' + b.id + '" data-region="' + r.id + '"' + (on.indexOf(r.id) >= 0 ? " checked" : "") + '>' + esc(r.name) + '</label>';
+      }).join("");
+      var note = !mine.length ? '<span class="muted">No markets for this brand</span>' : (on.length ? "" : '<span class="muted">(all markets)</span>');
+      return '<tr><td class="mono">' + esc(b.code) + '</td><td>' + esc(b.brands ? b.brands.name : "") + '</td><td>' + esc(b.products ? b.products.name : "") + '</td><td>' + boxes + note + '</td></tr>';
+    }).join("") : '<tr><td colspan="4" class="muted">No batches yet.</td></tr>';
+    $("grey").innerHTML = grey.length ? grey.map(function (g) {
+      return '<tr><td>' + when(g.created_at) + '</td><td>' + esc(brandName[g.brand_id] || "") + '</td><td class="mono">' + esc(batchCode[g.batch_id] || "") + '</td><td>' + esc(regionName(g.country)) + (g.place ? ' (' + esc(g.place) + ')' : "") + '</td><td>' + esc(countryList(g.allowed)) + '</td></tr>';
+    }).join("") : '<tr><td colspan="5" class="muted">None. Every genuine scan so far came from inside its markets.</td></tr>';
+  }
+
+  $("mCountries").addEventListener("input", function () {
+    var p = parseCountries(this.value);
+    $("mPreview").textContent = (p.codes.length ? "Countries: " + countryList(p.codes) + "." : "") + (p.bad.length ? " Not recognised: " + p.bad.join(", ") + "." : "");
+  });
+  $("fMarket").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var p = parseCountries($("mCountries").value);
+    if (!$("mBrand").value) return fail("Add a brand first.");
+    if (p.bad.length) return fail("These aren't 2-letter country codes: " + p.bad.join(", ") + ". Use codes like NZ, AU, US.");
+    if (!p.codes.length) return fail("Add at least one country code, like NZ.");
+    var res = await sb.from("regions").insert({ brand_id: $("mBrand").value, name: $("mName").value.trim(), countries: p.codes });
+    if (res.error) return fail(res.error.code === "23505" ? "This brand already has a market with that name." : res.error);
+    $("appErr").textContent = ""; $("mPreview").textContent = ""; e.target.reset(); load();
+  });
+  $("fStockist").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var opt = $("sRegion").value;
+    if (!opt) return fail("Add a market first, then its stockists.");
+    var reg = await sb.from("regions").select("brand_id").eq("id", opt).single();
+    if (reg.error) return fail(reg.error);
+    var res = await sb.from("stockists").insert({ brand_id: reg.data.brand_id, region_id: opt, name: $("sName").value.trim(), url: $("sUrl").value.trim() || null });
+    if (res.error) return fail(res.error);
+    $("appErr").textContent = ""; e.target.reset(); load();
+  });
+  document.addEventListener("change", async function (e) {
+    var box = e.target.closest("input[data-batch][data-region]");
+    if (!box) return;
+    var res = box.checked
+      ? await sb.from("batch_regions").insert({ batch_id: box.dataset.batch, region_id: box.dataset.region })
+      : await sb.from("batch_regions").delete().eq("batch_id", box.dataset.batch).eq("region_id", box.dataset.region);
+    if (res.error) { box.checked = !box.checked; return fail(res.error); }
+    load();
+  });
+  document.addEventListener("click", async function (e) {
+    var d = e.target.closest("button[data-del-region],button[data-del-stockist]");
+    if (!d) return;
+    if (d.dataset.delRegion && !confirm("Remove this market and its stockists? Scans from its countries will count as grey market if the brand has other markets.")) return;
+    var res = d.dataset.delRegion
+      ? await sb.from("regions").delete().eq("id", d.dataset.delRegion)
+      : await sb.from("stockists").delete().eq("id", d.dataset.delStockist);
+    if (res.error) return fail(res.error);
+    load();
+  });
 
   function showTap(url, title) {
     var q = qrcode(0, "M"); q.addData(url); q.make();

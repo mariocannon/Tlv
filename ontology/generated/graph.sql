@@ -36,7 +36,22 @@ create or replace view public.ontology_edges with (security_invoker = true) as
   from public.alerts where tag_id is not null
   union all
   select 'Alert'::text as src_type, id::text as src_id, 'for brand'::text as rel, 'has alerts'::text as inverse, 'Brand'::text as dst_type, brand_id::text as dst_id
-  from public.alerts where brand_id is not null;
+  from public.alerts where brand_id is not null
+  union all
+  select 'Region'::text as src_type, id::text as src_id, 'market of'::text as rel, 'sells into'::text as inverse, 'Brand'::text as dst_type, brand_id::text as dst_id
+  from public.regions where brand_id is not null
+  union all
+  select 'BatchRegion'::text as src_type, id::text as src_id, 'limits'::text as rel, 'sold in'::text as inverse, 'Batch'::text as dst_type, batch_id::text as dst_id
+  from public.batch_regions where batch_id is not null
+  union all
+  select 'BatchRegion'::text as src_type, id::text as src_id, 'allows'::text as rel, 'allowed for'::text as inverse, 'Region'::text as dst_type, region_id::text as dst_id
+  from public.batch_regions where region_id is not null
+  union all
+  select 'Stockist'::text as src_type, id::text as src_id, 'sells in'::text as rel, 'has stockists'::text as inverse, 'Region'::text as dst_type, region_id::text as dst_id
+  from public.stockists where region_id is not null
+  union all
+  select 'Stockist'::text as src_type, id::text as src_id, 'stocks'::text as rel, 'has stockists'::text as inverse, 'Brand'::text as dst_type, brand_id::text as dst_id
+  from public.stockists where brand_id is not null;
 
 -- Walks links in both directions from one object, up to p_depth hops (max 4), returning at most p_limit objects.
 create or replace function public.ontology_neighbors(p_type text, p_id text, p_depth int default 2, p_limit int default 500)
@@ -78,6 +93,16 @@ create or replace view public.ontology_batch_risk with (security_invoker = true)
   left join public.scans s on s.tag_id = t.id
   group by b.id, b.code, b.brand_id;
 
+-- Genuine shopper scans from a country outside every market the tag's batch is sold in.
+create or replace view public.ontology_grey_market_scans with (security_invoker = true) as
+  select s.id as scan_id, s.created_at, s.brand_id, s.tag_id, t.batch_id, s.country, s.place,
+         public.market_countries(t.batch_id) as allowed
+  from public.scans s
+  join public.tags t on t.id = s.tag_id
+  where s.verdict = 'GENUINE' and s.source = 'shopper' and s.country is not null
+    and cardinality(public.market_countries(t.batch_id)) > 0
+    and not (s.country = any (public.market_countries(t.batch_id)));
+
 -- Staff read these through RLS on the underlying tables; anonymous visitors get nothing.
 revoke all on public.ontology_edges from anon, public;
 grant select on public.ontology_edges to authenticated;
@@ -85,5 +110,7 @@ revoke all on public.ontology_tag_journey from anon, public;
 grant select on public.ontology_tag_journey to authenticated;
 revoke all on public.ontology_batch_risk from anon, public;
 grant select on public.ontology_batch_risk to authenticated;
+revoke all on public.ontology_grey_market_scans from anon, public;
+grant select on public.ontology_grey_market_scans to authenticated;
 revoke all on function public.ontology_neighbors(text, text, int, int) from anon, public;
 grant execute on function public.ontology_neighbors(text, text, int, int) to authenticated;

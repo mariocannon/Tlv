@@ -12,7 +12,7 @@ export type Verdict = (typeof Verdict)[number];
 export const ScanSource = ["shopper","qc"] as const;
 export type ScanSource = (typeof ScanSource)[number];
 
-export const AlertRule = ["replay","forgery","unknown","cancelled","two_places"] as const;
+export const AlertRule = ["replay","forgery","unknown","cancelled","two_places","grey_market"] as const;
 export type AlertRule = (typeof AlertRule)[number];
 
 export const Severity = ["high","medium","low"] as const;
@@ -95,6 +95,10 @@ export interface Scan {
   source: ScanSource;
   /** City from the phone's time zone, e.g. Auckland */
   place: string | null;
+  /** The phone's IANA time zone, e.g. Pacific/Auckland */
+  tz: string | null;
+  /** ISO 3166 country code worked out from tz, e.g. NZ */
+  country: string | null;
   user_agent: string | null;
   created_at: string;
 }
@@ -131,22 +135,32 @@ export interface PilotLead {
   status: LeadStatus;
 }
 
-/** An area a brand sells into, such as New Zealand or Guangdong. (planned: no table yet) */
+/** A market a brand sells into, as a set of countries, such as Oceania = NZ and AU. */
 export interface Region {
   id: string;
   brand_id: string;
   name: string;
-  /** Time-zone cities that count as inside this region */
-  places: string | null;
+  /** ISO 3166 country codes, e.g. {NZ,AU} */
+  countries: string[];
+  created_at: string;
 }
 
-/** An authorised seller of a brand's products in a region. (planned: no table yet) */
+/** Limits a batch to some of its brand's regions. A batch with none is allowed in all of them. */
+export interface BatchRegion {
+  id: string;
+  batch_id: string;
+  region_id: string;
+  created_at: string;
+}
+
+/** An authorised seller of a brand's products in a region. */
 export interface Stockist {
   id: string;
   brand_id: string;
   region_id: string;
   name: string;
   url: string | null;
+  created_at: string;
 }
 
 export const TABLES = {
@@ -157,7 +171,10 @@ export const TABLES = {
   "Scan": "scans",
   "Alert": "alerts",
   "Staff": "staff",
-  "PilotLead": "pilot_leads"
+  "PilotLead": "pilot_leads",
+  "Region": "regions",
+  "BatchRegion": "batch_regions",
+  "Stockist": "stockists"
 } as const;
 
 export const LINKS = [
@@ -263,7 +280,23 @@ export const LINKS = [
     "to": "Brand",
     "verb": "market of",
     "inverse": "sells into",
-    "planned": true
+    "planned": false
+  },
+  {
+    "from": "BatchRegion",
+    "prop": "batch_id",
+    "to": "Batch",
+    "verb": "limits",
+    "inverse": "sold in",
+    "planned": false
+  },
+  {
+    "from": "BatchRegion",
+    "prop": "region_id",
+    "to": "Region",
+    "verb": "allows",
+    "inverse": "allowed for",
+    "planned": false
   },
   {
     "from": "Stockist",
@@ -271,7 +304,7 @@ export const LINKS = [
     "to": "Region",
     "verb": "sells in",
     "inverse": "has stockists",
-    "planned": true
+    "planned": false
   },
   {
     "from": "Stockist",
@@ -279,7 +312,7 @@ export const LINKS = [
     "to": "Brand",
     "verb": "stocks",
     "inverse": "has stockists",
-    "planned": true
+    "planned": false
   }
 ] as const;
 
@@ -318,6 +351,20 @@ export const ACTIONS = [
     "by": "staff",
     "via": "dashboard",
     "effect": "status -> resolved"
+  },
+  {
+    "name": "set_markets",
+    "on": "Region",
+    "by": "staff",
+    "via": "dashboard",
+    "effect": "Adds or edits a region's countries, and which regions each batch is sold in"
+  },
+  {
+    "name": "manage_stockists",
+    "on": "Stockist",
+    "by": "staff",
+    "via": "dashboard",
+    "effect": "Adds or removes an authorised stockist in a region"
   },
   {
     "name": "apply_for_pilot",

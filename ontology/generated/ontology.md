@@ -62,6 +62,8 @@ erDiagram
         text verdict
         text source
         text place
+        text tz
+        text country
         text user_agent
         timestamptz created_at
     }
@@ -95,7 +97,14 @@ erDiagram
         uuid id PK
         uuid brand_id
         text name
-        text places
+        text_list countries
+        timestamptz created_at
+    }
+    BatchRegion {
+        uuid id PK
+        uuid batch_id
+        uuid region_id
+        timestamptz created_at
     }
     Stockist {
         uuid id PK
@@ -103,6 +112,7 @@ erDiagram
         uuid region_id
         text name
         text url
+        timestamptz created_at
     }
     Brand ||--o{ Product : "makes"
     Product ||--o{ Batch : "has batches"
@@ -117,6 +127,8 @@ erDiagram
     Tag |o--o{ Alert : "has alerts"
     Brand ||--o{ Alert : "has alerts"
     Brand ||--o{ Region : "sells into"
+    Batch ||--o{ BatchRegion : "sold in"
+    Region ||--o{ BatchRegion : "allowed for"
     Region ||--o{ Stockist : "has stockists"
     Brand ||--o{ Stockist : "has stockists"
 ```
@@ -203,6 +215,8 @@ One check of a tag, by a shopper or by staff (qc). Written only by the verify fu
 | `verdict` | text | yes | one of `GENUINE`, `REPLAYED`, `FORGED`, `UNKNOWN_TAG`, `CANCELLED_TAG`, `BROKEN_LINK` |
 | `source` | text | yes | one of `shopper`, `qc` |
 | `place` | text |  | City from the phone's time zone, e.g. Auckland |
+| `tz` | text |  | The phone's IANA time zone, e.g. Pacific/Auckland |
+| `country` | text |  | ISO 3166 country code worked out from tz, e.g. NZ |
 | `user_agent` | text |  |  |
 | `created_at` | timestamptz | yes |  |
 
@@ -216,7 +230,7 @@ Something a brand should look at, raised by a scan. Table `alerts`, key `id`.
 | `brand_id` | uuid | yes |  |
 | `tag_id` | uuid |  |  |
 | `scan_id` | bigint |  |  |
-| `rule` | text | yes | one of `replay`, `forgery`, `unknown`, `cancelled`, `two_places` |
+| `rule` | text | yes | one of `replay`, `forgery`, `unknown`, `cancelled`, `two_places`, `grey_market` |
 | `severity` | text | yes | one of `high`, `medium`, `low` |
 | `message` | text | yes |  |
 | `status` | text | yes | one of `open`, `resolved` |
@@ -247,20 +261,32 @@ A brand that applied for the pilot from the landing page. Table `pilot_leads`, k
 | `message` | text |  |  |
 | `status` | text | yes | one of `new`, `contacted`, `pilot`, `declined` |
 
-### Region (planned)
+### Region
 
-An area a brand sells into, such as New Zealand or Guangdong.
+A market a brand sells into, as a set of countries, such as Oceania = NZ and AU. Table `regions`, key `id`.
 
 | Property | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `id` | uuid | yes |  |
 | `brand_id` | uuid | yes |  |
 | `name` | text | yes |  |
-| `places` | text |  | Time-zone cities that count as inside this region |
+| `countries` | text[] | yes | ISO 3166 country codes, e.g. {NZ,AU} |
+| `created_at` | timestamptz | yes |  |
 
-### Stockist (planned)
+### BatchRegion
 
-An authorised seller of a brand's products in a region.
+Limits a batch to some of its brand's regions. A batch with none is allowed in all of them. Table `batch_regions`, key `id`.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | uuid | yes |  |
+| `batch_id` | uuid | yes |  |
+| `region_id` | uuid | yes |  |
+| `created_at` | timestamptz | yes |  |
+
+### Stockist
+
+An authorised seller of a brand's products in a region. Table `stockists`, key `id`.
 
 | Property | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -269,6 +295,7 @@ An authorised seller of a brand's products in a region.
 | `region_id` | uuid | yes |  |
 | `name` | text | yes |  |
 | `url` | text |  |  |
+| `created_at` | timestamptz | yes |  |
 
 ## Links
 
@@ -286,9 +313,11 @@ An authorised seller of a brand's products in a region.
 | Alert | raised by | Scan | `Alert.scan_id` |
 | Alert | about tag | Tag | `Alert.tag_id` |
 | Alert | for brand | Brand | `Alert.brand_id` |
-| Region | market of | Brand | `Region.brand_id` (planned) |
-| Stockist | sells in | Region | `Stockist.region_id` (planned) |
-| Stockist | stocks | Brand | `Stockist.brand_id` (planned) |
+| Region | market of | Brand | `Region.brand_id` |
+| BatchRegion | limits | Batch | `BatchRegion.batch_id` |
+| BatchRegion | allows | Region | `BatchRegion.region_id` |
+| Stockist | sells in | Region | `Stockist.region_id` |
+| Stockist | stocks | Brand | `Stockist.brand_id` |
 
 ## Actions
 
@@ -299,6 +328,8 @@ An authorised seller of a brand's products in a region.
 | `cancel_tag` | Tag | staff | dashboard | status -> cancelled; future scans show CANCELLED_TAG and raise a cancelled alert |
 | `record_scan` | Scan | verify function | verify | Inserts a scan; may raise alerts; GENUINE shopper scans move last_ctr and scan_count |
 | `resolve_alert` | Alert | staff | dashboard | status -> resolved |
+| `set_markets` | Region | staff | dashboard | Adds or edits a region's countries, and which regions each batch is sold in |
+| `manage_stockists` | Stockist | staff | dashboard | Adds or removes an authorised stockist in a region |
 | `apply_for_pilot` | PilotLead | anyone | landing page form | Inserts a lead with status new |
 | `update_lead` | PilotLead | staff | dashboard | status -> contacted / pilot / declined |
 
@@ -308,6 +339,7 @@ Each is a view `ontology_<name>` that runs with the caller's permissions.
 
 - **tag_journey**: Every scan of each tag in order, with where and what it showed.
 - **batch_risk**: Per batch, genuine versus suspicious scans in the last 7 days. Suspicious means copied, forged or cancelled.
+- **grey_market_scans**: Genuine shopper scans from a country outside every market the tag's batch is sold in.
 
 ## Graph queries
 
