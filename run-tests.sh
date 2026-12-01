@@ -15,3 +15,6 @@ if command -v node >/dev/null 2>&1 && node -e 'process.exit(+process.versions.no
   node --experimental-strip-types --no-warnings supabase/tests/ntag.test.ts
   node --experimental-strip-types --no-warnings supabase/tests/crosscheck.ts "$OUT/crossk.json"
 fi
+
+echo "== Ontology: valid and generated files up to date"
+(cd ontology && [ -d node_modules ] || npm ci --silent) && node ontology/gen.mjs --check

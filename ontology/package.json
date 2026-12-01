@@ -1,0 +1,1 @@
+{ "name": "verity-ontology", "private": true, "type": "module", "scripts": { "gen": "node gen.mjs", "check": "node gen.mjs --check" }, "dependencies": { "yaml": "^2.6.0" } }

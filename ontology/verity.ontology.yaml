@@ -1,0 +1,214 @@
+# Verity ontology: the one model of everything in the system.
+#
+# Objects are the things Verity knows about, links are how they connect, actions are what
+# may change them (and who may do it), and derived facts are answers computed from the data.
+# gen.mjs turns this file into TypeScript and Java types, docs with a diagram, the graph SQL
+# and a drift check against the live database. Edit this file, never the generated ones.
+#
+# Property types: uuid, text, int, bigint, bool, timestamptz.
+# `enum:` names an enum below. `db_check: true` means the database enforces the enum with a
+# CHECK constraint, and the drift check verifies every value is allowed there.
+# `planned: true` objects and links are design only: they have no table yet and are skipped
+# by the drift check and the graph SQL.
+
+ontology: verity
+version: 1
+
+enums:
+  TagStatus: [active, cancelled, reset]
+  Chip: [ntag424, ntag21x, ultralight, virtual]
+  Verdict: [GENUINE, REPLAYED, FORGED, UNKNOWN_TAG, CANCELLED_TAG, BROKEN_LINK]
+  ScanSource: [shopper, qc]
+  AlertRule: [replay, forgery, unknown, cancelled, two_places]
+  Severity: [high, medium, low]
+  AlertStatus: [open, resolved]
+  LeadStatus: [new, contacted, pilot, declined]
+
+objects:
+  Brand:
+    table: brands
+    describe: A company whose products carry Verity tags. Owns its master keys.
+    title: name
+    properties:
+      id: { type: uuid, required: true }
+      slug: { type: text, required: true, describe: "Short name in tap URLs, ^[a-z0-9-]{2,32}$" }
+      name: { type: text, required: true }
+      accent: { type: text, required: true, describe: "Brand colour, #RRGGBB" }
+      story: { type: text }
+      link_label: { type: text }
+      link_url: { type: text }
+      key_secret_id: { type: uuid, describe: "Vault secret holding the brand's {meta, mac, cfg} keys. Never exposed." }
+      created_at: { type: timestamptz, required: true }
+
+  Product:
+    table: products
+    describe: Something a brand sells, such as a 500 g jar of UMF 15+ honey.
+    title: name
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      name: { type: text, required: true }
+      details: { type: text }
+      created_at: { type: timestamptz, required: true }
+
+  Batch:
+    table: batches
+    describe: A production run of one product that gets a set of tags.
+    title: code
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      product_id: { type: uuid, required: true }
+      code: { type: text, required: true }
+      tag_type: { type: text, required: true }
+      planned_qty: { type: int, required: true }
+      created_at: { type: timestamptz, required: true }
+
+  Tag:
+    table: tags
+    describe: One physical (or virtual) NFC tag on one item. Its counter only ever goes up.
+    title: uid
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      batch_id: { type: uuid, required: true }
+      uid: { type: text, required: true, describe: "7-byte chip UID, 14 uppercase hex" }
+      status: { type: text, required: true, enum: TagStatus, db_check: true }
+      chip: { type: text, required: true, enum: Chip, db_check: true }
+      last_ctr: { type: int, required: true, describe: "Highest accepted tap counter, -1 before the first tap" }
+      scan_count: { type: int, required: true }
+      first_scan_at: { type: timestamptz }
+      last_scan_at: { type: timestamptz }
+      encoded_at: { type: timestamptz, required: true }
+      encoded_by: { type: uuid }
+      is_virtual: { type: bool, required: true }
+      virtual_ctr: { type: int, required: true }
+      virtual_last_url: { type: text }
+      short_code: { type: text, describe: "Static link code for Ultralight test tags" }
+
+  Scan:
+    table: scans
+    describe: One check of a tag, by a shopper or by staff (qc). Written only by the verify function.
+    title: verdict
+    properties:
+      id: { type: bigint, required: true }
+      brand_id: { type: uuid, required: true }
+      tag_id: { type: uuid }
+      product_id: { type: uuid }
+      uid: { type: text }
+      ctr: { type: int }
+      verdict: { type: text, required: true, enum: Verdict }
+      source: { type: text, required: true, enum: ScanSource, db_check: true }
+      place: { type: text, describe: "City from the phone's time zone, e.g. Auckland" }
+      user_agent: { type: text }
+      created_at: { type: timestamptz, required: true }
+
+  Alert:
+    table: alerts
+    describe: Something a brand should look at, raised by a scan.
+    title: rule
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      tag_id: { type: uuid }
+      scan_id: { type: bigint }
+      rule: { type: text, required: true, enum: AlertRule }
+      severity: { type: text, required: true, enum: Severity, db_check: true }
+      message: { type: text, required: true }
+      status: { type: text, required: true, enum: AlertStatus, db_check: true }
+      created_at: { type: timestamptz, required: true }
+
+  Staff:
+    table: staff
+    key: user_id
+    describe: A Verity team member who can use the dashboard and the encoder app.
+    title: user_id
+    properties:
+      user_id: { type: uuid, required: true }
+      created_at: { type: timestamptz, required: true }
+
+  PilotLead:
+    table: pilot_leads
+    describe: A brand that applied for the pilot from the landing page.
+    title: company
+    properties:
+      id: { type: bigint, required: true }
+      created_at: { type: timestamptz, required: true }
+      name: { type: text, required: true }
+      email: { type: text, required: true }
+      company: { type: text, required: true }
+      product: { type: text }
+      volume: { type: text }
+      message: { type: text }
+      status: { type: text, required: true, enum: LeadStatus, db_check: true }
+
+  # Planned: the distribution map that grey-market rules will check scans against.
+  Region:
+    planned: true
+    describe: An area a brand sells into, such as New Zealand or Guangdong.
+    title: name
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      name: { type: text, required: true }
+      places: { type: text, describe: "Time-zone cities that count as inside this region" }
+
+  Stockist:
+    planned: true
+    describe: An authorised seller of a brand's products in a region.
+    title: name
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      region_id: { type: uuid, required: true }
+      name: { type: text, required: true }
+      url: { type: text }
+
+# Links follow foreign keys: `from.prop` points at `to`. `verb` reads from -> to, `inverse` to -> from.
+links:
+  - { from: Product, prop: brand_id, to: Brand, verb: made by, inverse: makes }
+  - { from: Batch, prop: product_id, to: Product, verb: batch of, inverse: has batches }
+  - { from: Batch, prop: brand_id, to: Brand, verb: belongs to, inverse: has batches }
+  - { from: Tag, prop: batch_id, to: Batch, verb: in batch, inverse: contains }
+  - { from: Tag, prop: brand_id, to: Brand, verb: belongs to, inverse: has tags }
+  - { from: Tag, prop: encoded_by, to: Staff, verb: encoded by, inverse: encoded }
+  - { from: Scan, prop: tag_id, to: Tag, verb: check of, inverse: scanned as }
+  - { from: Scan, prop: product_id, to: Product, verb: shows product, inverse: shown in }
+  - { from: Scan, prop: brand_id, to: Brand, verb: for brand, inverse: has scans }
+  - { from: Alert, prop: scan_id, to: Scan, verb: raised by, inverse: raised }
+  - { from: Alert, prop: tag_id, to: Tag, verb: about tag, inverse: has alerts }
+  - { from: Alert, prop: brand_id, to: Brand, verb: for brand, inverse: has alerts }
+  - { from: Region, prop: brand_id, to: Brand, verb: market of, inverse: sells into, planned: true }
+  - { from: Stockist, prop: region_id, to: Region, verb: sells in, inverse: has stockists, planned: true }
+  - { from: Stockist, prop: brand_id, to: Brand, verb: stocks, inverse: has stockists, planned: true }
+
+# Who may change what. `by` is the only actor allowed; `via` is where it is implemented.
+actions:
+  - { name: encode_tag, on: Tag, by: staff, via: "encoder register / register_21x / register_static", effect: "Creates or re-activates a tag in a batch with last_ctr -1" }
+  - { name: reset_tag, on: Tag, by: staff, via: "encoder mark_reset", effect: "status -> reset; the chip is wiped to factory by the app" }
+  - { name: cancel_tag, on: Tag, by: staff, via: "dashboard", effect: "status -> cancelled; future scans show CANCELLED_TAG and raise a cancelled alert" }
+  - { name: record_scan, on: Scan, by: verify function, via: "verify", effect: "Inserts a scan; may raise alerts; GENUINE shopper scans move last_ctr and scan_count" }
+  - { name: resolve_alert, on: Alert, by: staff, via: "dashboard", effect: "status -> resolved" }
+  - { name: apply_for_pilot, on: PilotLead, by: anyone, via: "landing page form", effect: "Inserts a lead with status new" }
+  - { name: update_lead, on: PilotLead, by: staff, via: "dashboard", effect: "status -> contacted / pilot / declined" }
+
+# Derived facts: read-only views computed from the data. Each becomes ontology_<name>,
+# runs with the caller's permissions (security_invoker), so RLS still decides who sees what.
+derived:
+  - name: tag_journey
+    describe: Every scan of each tag in order, with where and what it showed.
+    sql: |
+      select s.tag_id, row_number() over (partition by s.tag_id order by s.created_at) as step,
+             s.created_at, s.place, s.verdict, s.source, s.ctr
+      from public.scans s where s.tag_id is not null
+  - name: batch_risk
+    describe: Per batch, genuine versus suspicious scans in the last 7 days. Suspicious means copied, forged or cancelled.
+    sql: |
+      select b.id as batch_id, b.code, b.brand_id,
+             count(*) filter (where s.verdict = 'GENUINE' and s.created_at > now() - interval '7 days') as genuine_7d,
+             count(*) filter (where s.verdict in ('REPLAYED','FORGED','CANCELLED_TAG') and s.created_at > now() - interval '7 days') as suspicious_7d,
+             count(distinct s.place) filter (where s.created_at > now() - interval '7 days') as places_7d
+      from public.batches b
+      left join public.tags t on t.batch_id = b.id
+      left join public.scans s on s.tag_id = t.id
+      group by b.id, b.code, b.brand_id
