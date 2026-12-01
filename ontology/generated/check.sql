@@ -9,6 +9,8 @@ with expected (table_name, column_name, data_type, is_nullable) as (values
   ('brands', 'link_label', 'text', 'YES'),
   ('brands', 'link_url', 'text', 'YES'),
   ('brands', 'key_secret_id', 'uuid', 'YES'),
+  ('brands', 'show_market_notice', 'boolean', 'NO'),
+  ('brands', 'market_notice', 'text', 'YES'),
   ('brands', 'created_at', 'timestamp with time zone', 'NO'),
   ('products', 'id', 'uuid', 'NO'),
   ('products', 'brand_id', 'uuid', 'NO'),

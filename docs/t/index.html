@@ -72,6 +72,7 @@ body.warn { --bg: var(--warn-bg); }
   function render(r) {
     var b = r.brand || {};
     var test = r.testTag ? TEST : "";
+    var notice = r.marketNotice ? '<p role="note" style="font-size:14.5px;text-align:left;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:12px;padding:12px 14px;margin:14px 0">' + esc(r.marketNotice) + '</p>' : "";
     brandEl.textContent = b.name || "Verity";
     if (b.accent && /^#[0-9a-fA-F]{6}$/.test(b.accent)) brandEl.style.borderBottomColor = b.accent;
     var when = new Date().toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -85,7 +86,7 @@ body.warn { --bg: var(--warn-bg); }
         '<span>' + (r.scanCount === 1 ? "First time this item has been checked" : "Checked " + r.scanCount + " times") + '</span></div>' : "";
       main.innerHTML = '<div class="icon" style="background:var(--good)">' + OK + '</div>' +
         '<h1 style="color:var(--good-ink)">It\'s genuine</h1>' +
-        '<p>This product is the real thing, checked just now with ' + esc((b.name || "the brand").replace(/\.$/, "")) + '.</p>' + prod +
+        '<p>This product is the real thing, checked just now with ' + esc((b.name || "the brand").replace(/\.$/, "")) + '.</p>' + notice + prod +
         (b.story ? '<p style="font-size:15px">' + esc(b.story) + '</p>' : "") +
         (b.linkUrl ? '<a class="btn" href="' + esc(b.linkUrl) + '">' + esc(b.linkLabel || "Learn more") + '</a>' : "") + test;
       document.title = "It's genuine";

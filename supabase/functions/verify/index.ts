@@ -41,6 +41,14 @@ function placeFromZone(tz: string | null): string | null {
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const countryName = (cc: string) => { try { return regionNames.of(cc) ?? cc; } catch { return cc; } };
+const joinAnd = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
+
+/** The shopper-facing note for a genuine item scanned outside its markets, if the brand has turned it on. */
+function marketNotice(b: { show_market_notice?: boolean; market_notice?: string | null }, m: { inside: boolean; allowed: string[] } | null) {
+  if (!m || m.inside || !b.show_market_notice) return null;
+  return b.market_notice?.trim() ||
+    `Made for sale in ${joinAnd(m.allowed.map(countryName))}. It's genuine, but it may have reached you outside the brand's official sellers.`;
+}
 
 /**
  * Grey-market rule: a GENUINE scan from a country outside every market the tag's batch is sold in.
@@ -101,7 +109,7 @@ Deno.serve(async (req) => {
   if (sc && !slug) {
     if (!/^[0-9A-Z]{4,12}$/.test(sc)) return json({ verdict: "BROKEN_LINK", reason: "The link is incomplete." });
     const { data: st } = await db.from("tags")
-      .select("id, uid, status, scan_count, first_scan_at, brand_id, batch_id, brands(name, accent, story, link_label, link_url), batches(product_id, products(name, details))")
+      .select("id, uid, status, scan_count, first_scan_at, brand_id, batch_id, brands(name, accent, story, link_label, link_url, show_market_notice, market_notice), batches(product_id, products(name, details))")
       .eq("short_code", sc).maybeSingle();
     if (!st) return json({ verdict: "UNKNOWN_TAG", reason: "No test tag has this code." });
     // deno-lint-ignore no-explicit-any
@@ -118,11 +126,12 @@ Deno.serve(async (req) => {
       await db.from("tags").update({ scan_count: st.scan_count + 1, last_scan_at: now, first_scan_at: st.first_scan_at ?? now }).eq("id", st.id);
     }
     return json({ verdict, brand: sOut, product: sProduct, scanCount: st.scan_count + (ok && !qc ? 1 : 0), testTag: true, staticTag: true,
+      marketNotice: marketNotice(sb, sMarket),
       ...(qc ? { tech: { uid: st.uid, chip: "ultralight", market: sMarket, reason: ok ? "STATIC TEST TAG: no counter or signature, copies can't be detected." : `Tag status is ${st.status}.` } } : {}) });
   }
 
   const { data: brand } = await db.from("brands")
-    .select("id, slug, name, accent, story, link_label, link_url").eq("slug", slug).maybeSingle();
+    .select("id, slug, name, accent, story, link_label, link_url, show_market_notice, market_notice").eq("slug", slug).maybeSingle();
   if (!brand) return json({ verdict: "BROKEN_LINK", reason: "Unknown brand in link" });
   const brandOut = { name: brand.name, accent: brand.accent, story: brand.story, linkLabel: brand.link_label, linkUrl: brand.link_url };
 
@@ -177,7 +186,7 @@ Deno.serve(async (req) => {
     }
     const tScan = await record("GENUINE", { uid: tuid, ctr: tctr, tag_id: t.id, product_id: tpid });
     const tMarket = await greyMarketCheck({ brandId: brand.id, tagId: t.id, batchId: t.batch_id, uid: tuid, country, place, scanId: tScan, qc });
-    return json({ verdict: "GENUINE", brand: brandOut, product: tp, scanCount: t.scan_count + (qc ? 0 : 1), testTag: true,
+    return json({ verdict: "GENUINE", brand: brandOut, product: tp, scanCount: t.scan_count + (qc ? 0 : 1), testTag: true, marketNotice: marketNotice(brand, tMarket),
       ...ttech({ market: tMarket, reason: "TEST TAG: counter moved forward. No signature, so this is not proof of authenticity." }) });
   }
 
@@ -244,5 +253,5 @@ Deno.serve(async (req) => {
   }
 
   const market = await greyMarketCheck({ brandId: brand.id, tagId: tag.id, batchId: tag.batch_id, uid, country, place, scanId, qc });
-  return json({ verdict: "GENUINE", brand: brandOut, product, scanCount, ...tech({ market, reason: "Signature valid and counter moved forward." }) });
+  return json({ verdict: "GENUINE", brand: brandOut, product, scanCount, marketNotice: marketNotice(brand, market), ...tech({ market, reason: "Signature valid and counter moved forward." }) });
 });

@@ -16,6 +16,8 @@ erDiagram
         text link_label
         text link_url
         uuid key_secret_id
+        bool show_market_notice
+        text market_notice
         timestamptz created_at
     }
     Product {
@@ -149,6 +151,8 @@ A company whose products carry Verity tags. Owns its master keys. Table `brands`
 | `link_label` | text |  |  |
 | `link_url` | text |  |  |
 | `key_secret_id` | uuid |  | Vault secret holding the brand's {meta, mac, cfg} keys. Never exposed. |
+| `show_market_notice` | bool | yes | Tell shoppers when a genuine item is scanned outside its markets |
+| `market_notice` | text |  | Custom wording for that note; empty uses the default |
 | `created_at` | timestamptz | yes |  |
 
 ### Product
@@ -329,6 +333,7 @@ An authorised seller of a brand's products in a region. Table `stockists`, key `
 | `record_scan` | Scan | verify function | verify | Inserts a scan; may raise alerts; GENUINE shopper scans move last_ctr and scan_count |
 | `resolve_alert` | Alert | staff | dashboard | status -> resolved |
 | `set_markets` | Region | staff | dashboard | Adds or edits a region's countries, and which regions each batch is sold in |
+| `set_market_notice` | Brand | staff | dashboard | Turns the shopper's out-of-market note on or off and sets its wording |
 | `manage_stockists` | Stockist | staff | dashboard | Adds or removes an authorised stockist in a region |
 | `apply_for_pilot` | PilotLead | anyone | landing page form | Inserts a lead with status new |
 | `update_lead` | PilotLead | staff | dashboard | status -> contacted / pilot / declined |

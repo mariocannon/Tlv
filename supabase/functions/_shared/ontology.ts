@@ -37,6 +37,10 @@ export interface Brand {
   link_url: string | null;
   /** Vault secret holding the brand's {meta, mac, cfg} keys. Never exposed. */
   key_secret_id: string | null;
+  /** Tell shoppers when a genuine item is scanned outside its markets */
+  show_market_notice: boolean;
+  /** Custom wording for that note; empty uses the default */
+  market_notice: string | null;
   created_at: string;
 }
 
@@ -358,6 +362,13 @@ export const ACTIONS = [
     "by": "staff",
     "via": "dashboard",
     "effect": "Adds or edits a region's countries, and which regions each batch is sold in"
+  },
+  {
+    "name": "set_market_notice",
+    "on": "Brand",
+    "by": "staff",
+    "via": "dashboard",
+    "effect": "Turns the shopper's out-of-market note on or off and sets its wording"
   },
   {
     "name": "manage_stockists",

@@ -94,6 +94,9 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
       <button class="btn primary" type="submit">Add market</button>
     </form>
     <p class="muted" id="mPreview" aria-live="polite"></p>
+    <h3 style="margin:14px 0 6px;font-size:15px">Tell shoppers outside a market</h3>
+    <p class="muted">When on, a shopper who scans a genuine item outside its markets sees a note under "It's genuine". Leave the wording empty for the default: "Made for sale in New Zealand and Australia. It's genuine, but it may have reached you outside the brand's official sellers."</p>
+    <div class="tablewrap"><table><thead><tr><th>Brand</th><th>Show the note</th><th>Custom wording (optional)</th><th></th></tr></thead><tbody id="notices"></tbody></table></div>
     <div class="tablewrap"><table><thead><tr><th>Brand</th><th>Market</th><th>Countries</th><th>Authorised stockists</th><th></th></tr></thead><tbody id="markets"></tbody></table></div>
     <form id="fStockist" style="margin-top:14px">
       <label>Market<select id="sRegion"></select></label>
@@ -166,7 +169,7 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
       sb.from("alerts").select("id, severity, message, created_at").eq("status", "open").order("created_at", { ascending: false }).limit(25),
       sb.from("tags").select("id, uid, status, chip, is_virtual, virtual_ctr, last_ctr, scan_count, last_scan_at, brands(name), batches(code)").order("encoded_at", { ascending: false }).limit(100),
       sb.from("scans").select("verdict", { count: "exact", head: false }).eq("source", "shopper"),
-      sb.from("brands").select("id, name, slug").order("created_at"),
+      sb.from("brands").select("id, name, slug, show_market_notice, market_notice").order("created_at"),
       sb.from("batches").select("id, code, brands(name, slug), products(name)").order("created_at", { ascending: false }),
       sb.from("pilot_leads").select("id, created_at, name, email, company, product, volume, message, status").order("created_at", { ascending: false }).limit(100),
       sb.from("regions").select("id, brand_id, name, countries, stockists(id, name, url)").order("created_at"),
@@ -220,6 +223,12 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     var visible = brands.filter(function (b) { return b.slug !== "selftest"; });
     var keep = function (id, html) { var el = $(id), cur = el.value; el.innerHTML = html; if (cur) el.value = cur; };
     keep("mBrand", visible.map(function (b) { return '<option value="' + b.id + '">' + esc(b.name) + '</option>'; }).join(""));
+    var nb = $("notices"), typing = nb.contains(document.activeElement);
+    if (!typing) nb.innerHTML = visible.length ? visible.map(function (b) {
+      return '<tr><td>' + esc(b.name) + '</td><td><label style="display:inline-flex;flex-direction:row;gap:6px;align-items:center;font-weight:400"><input type="checkbox" data-notice-brand="' + b.id + '"' + (b.show_market_notice ? " checked" : "") + '>' + (b.show_market_notice ? "On" : "Off") + '</label></td>' +
+        '<td><input data-notice-text="' + b.id + '" maxlength="240" style="width:100%" placeholder="Default wording" value="' + esc(b.market_notice || "") + '"></td>' +
+        '<td><button class="btn" type="button" data-notice-save="' + b.id + '">Save wording</button></td></tr>';
+    }).join("") : '<tr><td colspan="4" class="muted">Add a brand first.</td></tr>';
     var shown = regions.filter(function (r) { return brandName[r.brand_id] && visible.some(function (b) { return b.id === r.brand_id; }); });
     keep("sRegion", shown.length ? shown.map(function (r) { return '<option value="' + r.id + '">' + esc(r.name) + ' (' + esc(brandName[r.brand_id]) + ')</option>'; }).join("") : '<option value="">Add a market first</option>');
     $("markets").innerHTML = shown.length ? shown.map(function (r) {
@@ -269,6 +278,12 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     $("appErr").textContent = ""; e.target.reset(); load();
   });
   document.addEventListener("change", async function (e) {
+    var nbox = e.target.closest("input[data-notice-brand]");
+    if (nbox) {
+      var nr = await sb.from("brands").update({ show_market_notice: nbox.checked }).eq("id", nbox.dataset.noticeBrand);
+      if (nr.error) { nbox.checked = !nbox.checked; return fail(nr.error); }
+      return load();
+    }
     var box = e.target.closest("input[data-batch][data-region]");
     if (!box) return;
     var res = box.checked
@@ -278,6 +293,14 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     load();
   });
   document.addEventListener("click", async function (e) {
+    var ns = e.target.closest("button[data-notice-save]");
+    if (ns) {
+      var input = document.querySelector('input[data-notice-text="' + ns.dataset.noticeSave + '"]');
+      var nres = await sb.from("brands").update({ market_notice: input.value.trim() || null }).eq("id", ns.dataset.noticeSave);
+      if (nres.error) return fail(nres.error);
+      ns.textContent = "Saved"; setTimeout(function () { ns.textContent = "Save wording"; }, 1500);
+      input.blur(); return load();
+    }
     var d = e.target.closest("button[data-del-region],button[data-del-stockist]");
     if (!d) return;
     if (d.dataset.delRegion && !confirm("Remove this market and its stockists? Scans from its countries will count as grey market if the brand has other markets.")) return;
