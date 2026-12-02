@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,3 +37,14 @@ jobs:
         with:
           name: verity-encoder-apk
           path: encoder/build/outputs/apk/debug/*.apk
+
+      - name: Publish Verity Encoder download
+        if: github.ref == 'refs/heads/verity'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp encoder/build/outputs/apk/debug/*.apk VerityEncoder.apk
+          gh release view encoder-latest >/dev/null 2>&1 || \
+            gh release create encoder-latest --target "$GITHUB_SHA" --prerelease \
+              --title "Verity Encoder (latest)" --notes "Latest build of the Verity Encoder app from the verity branch."
+          gh release upload encoder-latest VerityEncoder.apk --clobber
