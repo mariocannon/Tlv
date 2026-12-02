@@ -21,7 +21,7 @@ const src = readFileSync(join(here, "verity.ontology.yaml"), "utf8");
 const O = parse(src);
 
 // ---------------------------------------------------------------- validate
-const TYPES = { uuid: "uuid", text: "text", "text[]": "ARRAY", int: "integer", bigint: "bigint", bool: "boolean", timestamptz: "timestamp with time zone" };
+const TYPES = { uuid: "uuid", text: "text", "text[]": "ARRAY", int: "integer", bigint: "bigint", bool: "boolean", date: "date", timestamptz: "timestamp with time zone" };
 const errors = [];
 const objs = O.objects ?? {};
 const enums = O.enums ?? {};
@@ -58,7 +58,7 @@ const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 // ---------------------------------------------------------------- TypeScript
 function ts() {
-  const tsType = { uuid: "string", text: "string", "text[]": "string[]", int: "number", bigint: "number", bool: "boolean", timestamptz: "string" };
+  const tsType = { uuid: "string", text: "string", "text[]": "string[]", int: "number", bigint: "number", bool: "boolean", date: "string", timestamptz: "string" };
   let out = `// ${HEADER("").trim()}\n\n`;
   for (const [n, vals] of Object.entries(enums)) {
     out += `export const ${n} = ${JSON.stringify(vals)} as const;\nexport type ${n} = (typeof ${n})[number];\n\n`;

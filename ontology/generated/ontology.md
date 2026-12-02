@@ -94,6 +94,30 @@ erDiagram
         text volume
         text message
         text status
+        uuid brand_id
+    }
+    BrandCheck {
+        uuid id PK
+        uuid brand_id
+        text nzbn
+        text legal_name
+        bool company_ok
+        text company_note
+        bool authority_ok
+        text authority_note
+        bool trademark_ok
+        text trademark_note
+        bool domain_ok
+        text domain_note
+        bool credentials_ok
+        text credentials_note
+        text decision
+        text decision_note
+        uuid decided_by
+        timestamptz decided_at
+        date review_due
+        timestamptz created_at
+        timestamptz updated_at
     }
     Region {
         uuid id PK
@@ -129,6 +153,9 @@ erDiagram
     Tag |o--o{ Alert : "has alerts"
     Brand ||--o{ Alert : "has alerts"
     Brand ||--o{ Region : "sells into"
+    Brand ||--o{ BrandCheck : "checked by"
+    Staff |o--o{ BrandCheck : "decided"
+    Brand |o--o{ PilotLead : "came from"
     Batch ||--o{ BatchRegion : "sold in"
     Region ||--o{ BatchRegion : "allowed for"
     Region ||--o{ Stockist : "has stockists"
@@ -263,7 +290,36 @@ A brand that applied for the pilot from the landing page. Table `pilot_leads`, k
 | `product` | text |  |  |
 | `volume` | text |  |  |
 | `message` | text |  |  |
-| `status` | text | yes | one of `new`, `contacted`, `pilot`, `declined` |
+| `status` | text | yes | one of `new`, `call`, `checking`, `approved`, `live`, `declined` |
+| `brand_id` | uuid |  | The brand created for this applicant, once there is one |
+
+### BrandCheck
+
+Due diligence on a brand before any physical tag can be encoded for it. One per brand, reviewed yearly. Table `brand_checks`, key `id`.
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | uuid | yes |  |
+| `brand_id` | uuid | yes |  |
+| `nzbn` | text |  | 13-digit NZ Business Number |
+| `legal_name` | text |  |  |
+| `company_ok` | bool | yes | Company is registered and active |
+| `company_note` | text |  |  |
+| `authority_ok` | bool | yes | Applicant is a director or has written authority |
+| `authority_note` | text |  |  |
+| `trademark_ok` | bool | yes | Brand's trademark is theirs, or they hold a licence |
+| `trademark_note` | text |  |  |
+| `domain_ok` | bool | yes | Contact email is on the brand's own domain |
+| `domain_note` | text |  |  |
+| `credentials_ok` | bool | yes | Product credentials checked (UMF, MPI, licence) or not applicable |
+| `credentials_note` | text |  |  |
+| `decision` | text | yes | one of `pending`, `approved`, `declined`, `suspended` |
+| `decision_note` | text |  |  |
+| `decided_by` | uuid |  |  |
+| `decided_at` | timestamptz |  |  |
+| `review_due` | date |  |  |
+| `created_at` | timestamptz | yes |  |
+| `updated_at` | timestamptz | yes |  |
 
 ### Region
 
@@ -318,6 +374,9 @@ An authorised seller of a brand's products in a region. Table `stockists`, key `
 | Alert | about tag | Tag | `Alert.tag_id` |
 | Alert | for brand | Brand | `Alert.brand_id` |
 | Region | market of | Brand | `Region.brand_id` |
+| BrandCheck | checks | Brand | `BrandCheck.brand_id` |
+| BrandCheck | decided by | Staff | `BrandCheck.decided_by` |
+| PilotLead | became | Brand | `PilotLead.brand_id` |
 | BatchRegion | limits | Batch | `BatchRegion.batch_id` |
 | BatchRegion | allows | Region | `BatchRegion.region_id` |
 | Stockist | sells in | Region | `Stockist.region_id` |
@@ -327,7 +386,8 @@ An authorised seller of a brand's products in a region. Table `stockists`, key `
 
 | Action | On | Who | Where | Effect |
 | --- | --- | --- | --- | --- |
-| `encode_tag` | Tag | staff | encoder register / register_21x / register_static | Creates or re-activates a tag in a batch with last_ctr -1 |
+| `encode_tag` | Tag | staff | encoder register / register_21x / register_static | Creates or re-activates a tag in a batch with last_ctr -1. Refused by the database unless the brand's check is approved and not overdue (virtual demo tags excepted) |
+| `check_brand` | BrandCheck | staff | dashboard | Records the five checks with notes; approve needs all five and sets a review date a year out; decline or suspend blocks new tags |
 | `reset_tag` | Tag | staff | encoder mark_reset | status -> reset; the chip is wiped to factory by the app |
 | `cancel_tag` | Tag | staff | dashboard | status -> cancelled; future scans show CANCELLED_TAG and raise a cancelled alert |
 | `record_scan` | Scan | verify function | verify | Inserts a scan; may raise alerts; GENUINE shopper scans move last_ctr and scan_count |
@@ -336,7 +396,7 @@ An authorised seller of a brand's products in a region. Table `stockists`, key `
 | `set_market_notice` | Brand | staff | dashboard | Turns the shopper's out-of-market note on or off and sets its wording |
 | `manage_stockists` | Stockist | staff | dashboard | Adds or removes an authorised stockist in a region |
 | `apply_for_pilot` | PilotLead | anyone | landing page form | Inserts a lead with status new |
-| `update_lead` | PilotLead | staff | dashboard | status -> contacted / pilot / declined |
+| `update_lead` | PilotLead | staff | dashboard | status -> call / checking / approved / live / declined; link to the brand |
 
 ## Derived facts
 

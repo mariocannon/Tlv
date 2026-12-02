@@ -526,7 +526,8 @@ public class VerityActivity extends Activity implements NfcAdapter.ReaderCallbac
                     if ("selftest".equals(b.optString("slug"))) continue;
                     ids.add(b.getString("id"));
                     labels.add(b.optString("brand") + " · " + b.optString("product") + " · " + b.optString("code")
-                            + " (" + b.optInt("encoded") + "/" + b.optInt("planned") + ")");
+                            + " (" + b.optInt("encoded") + "/" + b.optInt("planned") + ")"
+                            + (b.optBoolean("verified", true) ? "" : " · brand check needed"));
                 }
                 ui(() -> {
                     batchIds.clear();

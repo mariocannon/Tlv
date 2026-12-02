@@ -44,6 +44,16 @@ td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: mid
 .REPLAYED, .FORGED, .high { background: var(--bad-soft); color: var(--bad); }
 .UNKNOWN_TAG, .CANCELLED_TAG, .BROKEN_LINK, .medium, .cancelled, .reset { background: var(--warn-soft); color: var(--warn); }
 .low, .qc { background: var(--accent-soft); color: var(--accent); }
+.approved { background: var(--good-soft); color: var(--good); }
+.pending { background: var(--accent-soft); color: var(--accent); }
+.declined, .suspended { background: var(--bad-soft); color: var(--bad); }
+.overdue { background: var(--warn-soft); color: var(--warn); }
+.checkrow { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 6px 14px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.checkrow label { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; }
+.checkrow small { display: block; font-weight: 400; color: var(--muted); }
+details.bc { border-bottom: 1px solid var(--line); padding: 10px 0; }
+details.bc summary { cursor: pointer; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-weight: 600; }
+@media (max-width: 640px) { .checkrow { grid-template-columns: 1fr; } }
 .btn { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 14px var(--font); cursor: pointer; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
@@ -85,6 +95,10 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
   <section class="kpis" id="kpis" aria-label="Key numbers"></section>
   <div class="card"><h2>Latest scans</h2><div class="tablewrap"><table><thead><tr><th>When</th><th>Result</th><th>Brand</th><th>Product</th><th>Tag</th><th>Counter</th><th>Where</th><th>Source</th></tr></thead><tbody id="scans"></tbody></table></div></div>
   <div class="card"><h2>Open alerts</h2><div class="tablewrap"><table><thead><tr><th>Severity</th><th>What happened</th><th>When</th><th></th></tr></thead><tbody id="alerts"></tbody></table></div></div>
+  <div class="card" id="checksCard"><h2>Brand checks</h2>
+    <p class="muted">Due diligence before a brand gets real tags. The encoder and the database refuse to create tags for a brand until its check is approved, and again a year later until it's reviewed. Look things up on the <a href="https://www.nzbn.govt.nz" target="_blank" rel="noopener">NZBN register</a>, the <a href="https://www.companiesoffice.govt.nz" target="_blank" rel="noopener">Companies Office</a> and <a href="https://www.iponz.govt.nz" target="_blank" rel="noopener">IPONZ</a> (trademarks).</p>
+    <div id="checks"></div>
+  </div>
   <div class="card" id="marketsCard"><h2>Markets and grey market</h2>
     <p class="muted">Set the countries each brand sells in. A genuine scan from any other country raises a grey-market alert (at most one per tag a day). Country comes from the shopper's phone time zone, never GPS.</p>
     <form id="fMarket">
@@ -111,7 +125,7 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     <div class="tablewrap"><table><thead><tr><th>When</th><th>Brand</th><th>Batch</th><th>Scanned in</th><th>Sold in</th></tr></thead><tbody id="grey"></tbody></table></div>
   </div>
   <div class="card"><h2>Tags</h2><p class="muted">Tags appear here once CardForge encodes them. Counter is the highest tap accepted so far.</p><div class="tablewrap"><table><thead><tr><th>Tag UID</th><th>Brand</th><th>Batch</th><th>Status</th><th>Counter</th><th>Scans</th><th>Last scan</th><th></th></tr></thead><tbody id="tags"></tbody></table></div></div>
-  <div class="card"><h2>Pilot applications</h2><p class="muted">From the form on the landing page.</p><div class="tablewrap"><table><thead><tr><th>When</th><th>Name</th><th>Company</th><th>Email</th><th>Product</th><th>Units / month</th><th>Notes</th><th>Status</th></tr></thead><tbody id="leads"></tbody></table></div></div>
+  <div class="card"><h2>Pilot applications</h2><p class="muted">From the form on the landing page.</p><div class="tablewrap"><table><thead><tr><th>When</th><th>Name</th><th>Company</th><th>Email</th><th>Product</th><th>Units / month</th><th>Notes</th><th>Stage</th><th>Brand</th></tr></thead><tbody id="leads"></tbody></table></div></div>
   <div class="card" id="testCard"><h2>Test tags (no hardware)</h2>
     <p class="muted">Pretend tags for trying the whole flow before real NTAG 424 tags arrive. Each "Tap" makes a fresh signed link, exactly like a real tag would. Scan the QR with your phone or open it. "Reuse last link" opens an old link again, to see a copied-link alert.</p>
     <form id="fTest"><label>Batch<select id="tBatch"></select></label><button class="btn primary" type="submit">Create test tag</button></form>
@@ -171,11 +185,12 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
       sb.from("scans").select("verdict", { count: "exact", head: false }).eq("source", "shopper"),
       sb.from("brands").select("id, name, slug, show_market_notice, market_notice").order("created_at"),
       sb.from("batches").select("id, code, brands(name, slug), products(name)").order("created_at", { ascending: false }),
-      sb.from("pilot_leads").select("id, created_at, name, email, company, product, volume, message, status").order("created_at", { ascending: false }).limit(100),
+      sb.from("pilot_leads").select("id, created_at, name, email, company, product, volume, message, status, brand_id").order("created_at", { ascending: false }).limit(100),
       sb.from("regions").select("id, brand_id, name, countries, stockists(id, name, url)").order("created_at"),
       sb.from("batch_regions").select("batch_id, region_id"),
       sb.from("ontology_grey_market_scans").select("scan_id, created_at, brand_id, batch_id, country, place, allowed").order("created_at", { ascending: false }).limit(25),
-      sb.from("batches").select("id, code, brand_id, brands(name, slug), products(name)").order("created_at", { ascending: false })
+      sb.from("batches").select("id, code, brand_id, brands(name, slug), products(name)").order("created_at", { ascending: false }),
+      sb.from("brand_checks").select("*")
     ]);
     for (var i = 0; i < r.length; i++) if (r[i].error) return fail(r[i].error);
     var scans = r[0].data, alerts = r[1].data, tags = r[2].data, all = r[3].data, brands = r[4].data, batches = r[5].data.filter(function (b) { return !b.brands || b.brands.slug !== "selftest"; });
@@ -200,9 +215,12 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     }).join("") : '<tr><td colspan="8" class="muted">No tags yet.</td></tr>';
     var leads = r[6].data;
     $("leads").innerHTML = leads.length ? leads.map(function (l) {
-      var opts = ["new", "contacted", "pilot", "declined"].map(function (o) { return '<option' + (o === l.status ? " selected" : "") + '>' + o + '</option>'; }).join("");
-      return '<tr><td>' + when(l.created_at) + '</td><td>' + esc(l.name) + '</td><td>' + esc(l.company) + '</td><td><a href="mailto:' + esc(l.email) + '">' + esc(l.email) + '</a></td><td>' + esc(l.product || "—") + '</td><td>' + esc(l.volume || "—") + '</td><td>' + esc(l.message || "") + '</td><td><select data-lead="' + l.id + '">' + opts + '</select></td></tr>';
+      var STAGES = [["new", "Applied"], ["call", "Fit call"], ["checking", "Brand check"], ["approved", "Approved, setting up"], ["live", "Live"], ["declined", "Declined"]];
+      var opts = STAGES.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === l.status ? " selected" : "") + '>' + o[1] + '</option>'; }).join("");
+      var bopts = '<option value="">None yet</option>' + brands.filter(function (b) { return b.slug !== "selftest"; }).map(function (b) { return '<option value="' + b.id + '"' + (b.id === l.brand_id ? " selected" : "") + '>' + esc(b.name) + '</option>'; }).join("");
+      return '<tr><td>' + when(l.created_at) + '</td><td>' + esc(l.name) + '</td><td>' + esc(l.company) + '</td><td><a href="mailto:' + esc(l.email) + '">' + esc(l.email) + '</a></td><td>' + esc(l.product || "—") + '</td><td>' + esc(l.volume || "—") + '</td><td>' + esc(l.message || "") + '</td><td><select data-lead="' + l.id + '">' + opts + '</select></td><td><select data-lead-brand="' + l.id + '">' + bopts + '</select></td></tr>';
     }).join("") : '<tr><td colspan="8" class="muted">No applications yet. Share the landing page to get some.</td></tr>';
+    renderChecks(brands.filter(function (b) { return b.slug !== "selftest"; }), r[11].data);
     renderMarkets(brands, r[7].data, r[8].data, r[9].data, r[10].data.filter(function (b) { return !b.brands || b.brands.slug !== "selftest"; }));
     var vt = tags.filter(function (t) { return t.is_virtual; });
     $("vtags").innerHTML = vt.length ? vt.map(function (t) {
@@ -215,6 +233,75 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     var cur = $("pBrand").value;
     $("pBrand").innerHTML = brands.filter(function (b) { return b.slug !== "selftest"; }).map(function (b) { return '<option value="' + b.id + '">' + esc(b.name) + '</option>'; }).join("");
     if (cur) $("pBrand").value = cur;
+  }
+
+  var CHECKS = [
+    ["company", "Company is registered and active", "NZBN or Companies Office entry, status Registered"],
+    ["authority", "Applicant can act for it", "A director, or written authority from one"],
+    ["trademark", "They own the brand", "Trademark on IPONZ in their name, or a licence from the owner"],
+    ["domain", "Email is on the brand's own domain", "Not Gmail or similar for an established brand"],
+    ["credentials", "Product claims check out", "UMF / MPI / winery licence etc., or note 'not applicable'"]
+  ];
+  var checkSig = "";
+  function todayPlus(days) { var d = new Date(Date.now() + days * 864e5); return d.toISOString().slice(0, 10); }
+  function renderChecks(brands, rows) {
+    var box = $("checks");
+    var sig = JSON.stringify([brands.map(function (b) { return b.id + b.name; }), rows]);
+    if (sig === checkSig || box.contains(document.activeElement)) return;
+    checkSig = sig;
+    var open = Array.prototype.map.call(box.querySelectorAll("details[open]"), function (d) { return d.dataset.brand; });
+    var byBrand = {}; rows.forEach(function (c) { byBrand[c.brand_id] = c; });
+    var today = todayPlus(0);
+    box.innerHTML = brands.length ? brands.map(function (b) {
+      var c = byBrand[b.id] || { decision: "pending" };
+      var overdue = c.decision === "approved" && c.review_due && c.review_due < today;
+      var state = overdue ? "overdue" : c.decision;
+      var label = overdue ? "Review overdue" : { pending: "Not checked", approved: "Approved", declined: "Declined", suspended: "Suspended" }[c.decision];
+      var done = CHECKS.filter(function (k) { return c[k[0] + "_ok"]; }).length;
+      var rowsHtml = CHECKS.map(function (k) {
+        return '<div class="checkrow"><label><input type="checkbox" data-ck="' + k[0] + '"' + (c[k[0] + "_ok"] ? " checked" : "") + '><span>' + k[1] + '<small>' + k[2] + '</small></span></label>' +
+          '<input data-cn="' + k[0] + '" maxlength="500" placeholder="What you checked and where" value="' + esc(c[k[0] + "_note"] || "") + '"></div>';
+      }).join("");
+      return '<details class="bc" data-brand="' + b.id + '"' + (open.indexOf(b.id) >= 0 ? " open" : "") + '><summary>' + esc(b.name) +
+        ' <span class="pill ' + state + '">' + label + '</span><span class="muted" style="font-weight:400">' + done + ' of 5 checks' +
+        (c.review_due ? ' · review by ' + esc(c.review_due) : "") + (c.decided_at ? ' · decided ' + when(c.decided_at) : "") + '</span></summary>' +
+        '<form data-check-form="' + b.id + '" style="margin-top:10px">' +
+        '<label>NZBN (13 digits)<input data-f="nzbn" inputmode="numeric" pattern="[0-9]{13}" maxlength="13" value="' + esc(c.nzbn || "") + '"></label>' +
+        '<label>Legal company name<input data-f="legal_name" maxlength="200" value="' + esc(c.legal_name || "") + '"></label></form>' +
+        rowsHtml +
+        '<label style="margin-top:10px">Decision note<textarea data-f="decision_note" rows="2" maxlength="1000">' + esc(c.decision_note || "") + '</textarea></label>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+        '<button class="btn" type="button" data-check-act="save" data-brand="' + b.id + '">Save progress</button>' +
+        '<button class="btn primary" type="button" data-check-act="approved" data-brand="' + b.id + '">Approve for 12 months</button>' +
+        '<button class="btn" type="button" data-check-act="declined" data-brand="' + b.id + '">Decline</button>' +
+        '<button class="btn" type="button" data-check-act="suspended" data-brand="' + b.id + '">Suspend</button></div></details>';
+    }).join("") : '<p class="muted">Add a brand first.</p>';
+  }
+  async function saveCheck(brandId, act) {
+    var d = $("checks").querySelector('details[data-brand="' + brandId + '"]');
+    var row = { brand_id: brandId };
+    d.querySelectorAll("[data-f]").forEach(function (el) { row[el.dataset.f] = el.value.trim() || null; });
+    if (row.nzbn && !/^[0-9]{13}$/.test(row.nzbn)) return fail("An NZBN is 13 digits. Leave it empty if the brand isn't an NZ company.");
+    CHECKS.forEach(function (k) {
+      row[k[0] + "_ok"] = d.querySelector('[data-ck="' + k[0] + '"]').checked;
+      row[k[0] + "_note"] = d.querySelector('[data-cn="' + k[0] + '"]').value.trim() || null;
+    });
+    if (act !== "save") {
+      if (act === "approved") {
+        var missing = CHECKS.filter(function (k) { return !row[k[0] + "_ok"]; }).map(function (k) { return k[1]; });
+        if (missing.length) return fail("Can't approve yet. Still to tick: " + missing.join("; ") + ".");
+        row.review_due = todayPlus(365);
+      }
+      if ((act === "declined" || act === "suspended") && !row.decision_note) return fail("Add a decision note saying why, so there's a record.");
+      var who = await sb.auth.getSession();
+      row.decision = act; row.decided_at = new Date().toISOString();
+      row.decided_by = who.data.session ? who.data.session.user.id : null;
+    }
+    var res = await sb.from("brand_checks").upsert(row, { onConflict: "brand_id" });
+    if (res.error) return fail(res.error);
+    $("appErr").textContent = "";
+    if (document.activeElement) document.activeElement.blur();
+    checkSig = ""; load();
   }
 
   function renderMarkets(brands, regions, links, grey, batches) {
@@ -293,6 +380,11 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     load();
   });
   document.addEventListener("click", async function (e) {
+    var ca = e.target.closest("button[data-check-act]");
+    if (ca) {
+      if (ca.dataset.checkAct === "suspended" && !confirm("Suspend this brand? No new tags can be encoded for it until it's approved again. Existing tags keep working; cancel them in Tags if needed.")) return;
+      return saveCheck(ca.dataset.brand, ca.dataset.checkAct);
+    }
     var ns = e.target.closest("button[data-notice-save]");
     if (ns) {
       var input = document.querySelector('input[data-notice-text="' + ns.dataset.noticeSave + '"]');
@@ -327,6 +419,12 @@ input, select { min-height: 42px; border-radius: 10px; border: 1px solid var(--l
     return r.data;
   }
   document.addEventListener("change", async function (e) {
+    var lb = e.target.closest("select[data-lead-brand]");
+    if (lb) {
+      var lr = await sb.from("pilot_leads").update({ brand_id: lb.value || null }).eq("id", lb.dataset.leadBrand);
+      if (lr.error) return fail(lr.error);
+      return;
+    }
     var sel = e.target.closest("select[data-lead]");
     if (!sel) return;
     var res = await sb.from("pilot_leads").update({ status: sel.value }).eq("id", sel.dataset.lead);

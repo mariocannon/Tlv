@@ -117,8 +117,10 @@ public final class Ontology {
 
     public enum LeadStatus {
         NEW("new"),
-        CONTACTED("contacted"),
-        PILOT("pilot"),
+        CALL("call"),
+        CHECKING("checking"),
+        APPROVED("approved"),
+        LIVE("live"),
         DECLINED("declined");
 
         public final String value;
@@ -127,6 +129,22 @@ public final class Ontology {
         /** Returns null for an unknown value, so a newer server never crashes an older app. */
         public static LeadStatus fromValue(String v) {
             for (LeadStatus e : values()) if (e.value.equals(v)) return e;
+            return null;
+        }
+    }
+
+    public enum CheckDecision {
+        PENDING("pending"),
+        APPROVED("approved"),
+        DECLINED("declined"),
+        SUSPENDED("suspended");
+
+        public final String value;
+        CheckDecision(String value) { this.value = value; }
+
+        /** Returns null for an unknown value, so a newer server never crashes an older app. */
+        public static CheckDecision fromValue(String v) {
+            for (CheckDecision e : values()) if (e.value.equals(v)) return e;
             return null;
         }
     }
@@ -142,6 +160,7 @@ public final class Ontology {
         public static final String ALERT = "alerts";
         public static final String STAFF = "staff";
         public static final String PILOTLEAD = "pilot_leads";
+        public static final String BRANDCHECK = "brand_checks";
         public static final String REGION = "regions";
         public static final String BATCHREGION = "batch_regions";
         public static final String STOCKIST = "stockists";

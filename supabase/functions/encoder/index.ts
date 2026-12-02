@@ -33,6 +33,14 @@ function urlTemplate(slug: string): string {
   return `${TAP_BASE}?b=${slug}&p=${"0".repeat(32)}&m=${"0".repeat(16)}`;
 }
 
+/** Due-diligence gate: physical tags only for brands whose brand check is approved and not overdue. */
+async function brandVerified(brandId: string): Promise<boolean> {
+  const { data, error } = await db.rpc("brand_verified", { p_brand_id: brandId });
+  if (error) throw new Error("Could not check the brand's status: " + error.message);
+  return data === true;
+}
+const NOT_VERIFIED = "This brand hasn't passed its brand check yet. Finish and approve it on the dashboard (Brand checks) before encoding tags.";
+
 async function brandKeys(brandId: string): Promise<BrandKeys> {
   const { data, error } = await db.rpc("get_brand_keys", { p_brand_id: brandId });
   if (error || !data) throw new Error("Brand keys unavailable");
@@ -58,13 +66,17 @@ Deno.serve(async (req) => {
     switch (body.action) {
       case "list_batches": {
         const { data, error } = await db.from("batches")
-          .select("id, code, planned_qty, tag_type, brands(slug, name), products(name), tags(count)")
+          .select("id, brand_id, code, planned_qty, tag_type, brands(slug, name), products(name), tags(count)")
           .order("created_at", { ascending: false });
         if (error) throw error;
         // deno-lint-ignore no-explicit-any
-        return json({ batches: (data ?? []).map((b: any) => ({
+        const rows = (data ?? []) as any[];
+        const brandIds = [...new Set(rows.map((b) => b.brand_id))];
+        const ok = new Map(await Promise.all(brandIds.map(async (id) => [id, await brandVerified(id)] as const)));
+        return json({ batches: rows.map((b) => ({
           id: b.id, code: b.code, planned: b.planned_qty, tagType: b.tag_type,
           brand: b.brands?.name, slug: b.brands?.slug, product: b.products?.name, encoded: b.tags?.[0]?.count ?? 0,
+          verified: ok.get(b.brand_id) ?? false,
         })) });
       }
       case "tag_keys": {
@@ -72,6 +84,7 @@ Deno.serve(async (req) => {
         if (!batch) return json({ error: "Batch not found" }, 404);
         const { data: existing } = await db.from("tags").select("id, status").eq("brand_id", batch.brand_id).eq("uid", uid).maybeSingle();
         if (existing && existing.status === "active") return json({ error: "This tag is already encoded. Reset it first." }, 409);
+        if (!(await brandVerified(batch.brand_id))) return json({ error: NOT_VERIFIED }, 403);
         const keys = await tagKeys(await brandKeys(batch.brand_id), uid);
         // deno-lint-ignore no-explicit-any
         return json({ uid, keys, keyVersion: 1, url: urlTemplate((batch as any).brands.slug) });
@@ -79,6 +92,7 @@ Deno.serve(async (req) => {
       case "register": {
         const { data: batch } = await db.from("batches").select("id, brand_id").eq("id", body.batch_id).maybeSingle();
         if (!batch) return json({ error: "Batch not found" }, 404);
+        if (!(await brandVerified(batch.brand_id))) return json({ error: NOT_VERIFIED }, 403);
         const { error } = await db.from("tags").upsert({
           brand_id: batch.brand_id, batch_id: batch.id, uid, status: "active", chip: "ntag424", last_ctr: -1, scan_count: 0,
           first_scan_at: null, last_scan_at: null, encoded_at: new Date().toISOString(), encoded_by: who.user.id,
@@ -89,6 +103,7 @@ Deno.serve(async (req) => {
       case "register_21x": {
         const { data: batch } = await db.from("batches").select("id, brand_id, brands(slug)").eq("id", body.batch_id).maybeSingle();
         if (!batch) return json({ error: "Batch not found" }, 404);
+        if (!(await brandVerified(batch.brand_id))) return json({ error: NOT_VERIFIED }, 403);
         const { error } = await db.from("tags").upsert({
           brand_id: batch.brand_id, batch_id: batch.id, uid, status: "active", chip: "ntag21x", last_ctr: -1, scan_count: 0,
           first_scan_at: null, last_scan_at: null, encoded_at: new Date().toISOString(), encoded_by: who.user.id,
@@ -101,6 +116,7 @@ Deno.serve(async (req) => {
       case "register_static": {
         const { data: batch } = await db.from("batches").select("id, brand_id").eq("id", body.batch_id).maybeSingle();
         if (!batch) return json({ error: "Batch not found" }, 404);
+        if (!(await brandVerified(batch.brand_id))) return json({ error: NOT_VERIFIED }, 403);
         const { data: old } = await db.from("tags").select("short_code").eq("brand_id", batch.brand_id).eq("uid", uid).maybeSingle();
         const ABC = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
         let code = old?.short_code as string | null;

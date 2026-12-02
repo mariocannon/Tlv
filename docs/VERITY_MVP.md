@@ -121,3 +121,9 @@ Dashboard → **Markets and grey market**. Add a market for a brand with its cou
 When a **genuine** tag is scanned by a shopper in a country outside its batch's markets, the shopper still sees *Genuine* (the product is real), and the brand gets a **grey-market alert** naming the country and the allowed markets, at most one per tag per day. The country comes from the phone's time zone, not GPS, so a traveller or a phone set to another zone can trigger one. Treat alerts as leads, not proof. Brands with no markets set never get grey-market alerts.
 
 **Optional shopper note.** Under *Tell shoppers outside a market*, switch it on per brand. A shopper who scans a genuine item outside its markets then sees: *"Made for sale in New Zealand and Australia. It's genuine, but it may have reached you outside the brand's official sellers."* Brands can write their own wording (up to 240 characters). Off by default.
+
+### Onboarding a new brand: the brand check
+
+Before a brand gets real tags, open **Brand checks** on the dashboard and work through the five checks (company registered, applicant can act for it, they own the trademark or hold a licence, email on their own domain, product claims). Tick each with a note of what you checked and where, then **Approve for 12 months**. Until then the encoder app refuses to encode for that brand (the batch shows "brand check needed") and the database refuses to create its tags. Virtual demo tags still work. A year later the check needs redoing. **Decline** or **Suspend** (with a note) blocks new tags; existing tags keep working.
+
+Pilot applications move through stages: Applied → Fit call → Brand check → Approved, setting up → Live (or Declined). Link each application to its brand once you've created it.

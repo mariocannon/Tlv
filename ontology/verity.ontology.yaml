@@ -5,7 +5,7 @@
 # gen.mjs turns this file into TypeScript and Java types, docs with a diagram, the graph SQL
 # and a drift check against the live database. Edit this file, never the generated ones.
 #
-# Property types: uuid, text, text[], int, bigint, bool, timestamptz.
+# Property types: uuid, text, text[], int, bigint, bool, date, timestamptz.
 # `enum:` names an enum below. `db_check: true` means the database enforces the enum with a
 # CHECK constraint, and the drift check verifies every value is allowed there.
 # `planned: true` objects and links are design only: they have no table yet and are skipped
@@ -22,7 +22,8 @@ enums:
   AlertRule: [replay, forgery, unknown, cancelled, two_places, grey_market]
   Severity: [high, medium, low]
   AlertStatus: [open, resolved]
-  LeadStatus: [new, contacted, pilot, declined]
+  LeadStatus: [new, call, checking, approved, live, declined]
+  CheckDecision: [pending, approved, declined, suspended]
 
 objects:
   Brand:
@@ -145,6 +146,34 @@ objects:
       volume: { type: text }
       message: { type: text }
       status: { type: text, required: true, enum: LeadStatus, db_check: true }
+      brand_id: { type: uuid, describe: "The brand created for this applicant, once there is one" }
+
+  BrandCheck:
+    table: brand_checks
+    describe: Due diligence on a brand before any physical tag can be encoded for it. One per brand, reviewed yearly.
+    title: decision
+    properties:
+      id: { type: uuid, required: true }
+      brand_id: { type: uuid, required: true }
+      nzbn: { type: text, describe: "13-digit NZ Business Number" }
+      legal_name: { type: text }
+      company_ok: { type: bool, required: true, describe: "Company is registered and active" }
+      company_note: { type: text }
+      authority_ok: { type: bool, required: true, describe: "Applicant is a director or has written authority" }
+      authority_note: { type: text }
+      trademark_ok: { type: bool, required: true, describe: "Brand's trademark is theirs, or they hold a licence" }
+      trademark_note: { type: text }
+      domain_ok: { type: bool, required: true, describe: "Contact email is on the brand's own domain" }
+      domain_note: { type: text }
+      credentials_ok: { type: bool, required: true, describe: "Product credentials checked (UMF, MPI, licence) or not applicable" }
+      credentials_note: { type: text }
+      decision: { type: text, required: true, enum: CheckDecision, db_check: true }
+      decision_note: { type: text }
+      decided_by: { type: uuid }
+      decided_at: { type: timestamptz }
+      review_due: { type: date }
+      created_at: { type: timestamptz, required: true }
+      updated_at: { type: timestamptz, required: true }
 
   # The distribution map that the grey-market rule checks genuine scans against.
   Region:
@@ -195,6 +224,9 @@ links:
   - { from: Alert, prop: tag_id, to: Tag, verb: about tag, inverse: has alerts }
   - { from: Alert, prop: brand_id, to: Brand, verb: for brand, inverse: has alerts }
   - { from: Region, prop: brand_id, to: Brand, verb: market of, inverse: sells into }
+  - { from: BrandCheck, prop: brand_id, to: Brand, verb: checks, inverse: checked by }
+  - { from: BrandCheck, prop: decided_by, to: Staff, verb: decided by, inverse: decided }
+  - { from: PilotLead, prop: brand_id, to: Brand, verb: became, inverse: came from }
   - { from: BatchRegion, prop: batch_id, to: Batch, verb: limits, inverse: sold in }
   - { from: BatchRegion, prop: region_id, to: Region, verb: allows, inverse: allowed for }
   - { from: Stockist, prop: region_id, to: Region, verb: sells in, inverse: has stockists }
@@ -202,7 +234,8 @@ links:
 
 # Who may change what. `by` is the only actor allowed; `via` is where it is implemented.
 actions:
-  - { name: encode_tag, on: Tag, by: staff, via: "encoder register / register_21x / register_static", effect: "Creates or re-activates a tag in a batch with last_ctr -1" }
+  - { name: encode_tag, on: Tag, by: staff, via: "encoder register / register_21x / register_static", effect: "Creates or re-activates a tag in a batch with last_ctr -1. Refused by the database unless the brand's check is approved and not overdue (virtual demo tags excepted)" }
+  - { name: check_brand, on: BrandCheck, by: staff, via: "dashboard", effect: "Records the five checks with notes; approve needs all five and sets a review date a year out; decline or suspend blocks new tags" }
   - { name: reset_tag, on: Tag, by: staff, via: "encoder mark_reset", effect: "status -> reset; the chip is wiped to factory by the app" }
   - { name: cancel_tag, on: Tag, by: staff, via: "dashboard", effect: "status -> cancelled; future scans show CANCELLED_TAG and raise a cancelled alert" }
   - { name: record_scan, on: Scan, by: verify function, via: "verify", effect: "Inserts a scan; may raise alerts; GENUINE shopper scans move last_ctr and scan_count" }
@@ -211,7 +244,7 @@ actions:
   - { name: set_market_notice, on: Brand, by: staff, via: "dashboard", effect: "Turns the shopper's out-of-market note on or off and sets its wording" }
   - { name: manage_stockists, on: Stockist, by: staff, via: "dashboard", effect: "Adds or removes an authorised stockist in a region" }
   - { name: apply_for_pilot, on: PilotLead, by: anyone, via: "landing page form", effect: "Inserts a lead with status new" }
-  - { name: update_lead, on: PilotLead, by: staff, via: "dashboard", effect: "status -> contacted / pilot / declined" }
+  - { name: update_lead, on: PilotLead, by: staff, via: "dashboard", effect: "status -> call / checking / approved / live / declined; link to the brand" }
 
 # Derived facts: read-only views computed from the data. Each becomes ontology_<name>,
 # runs with the caller's permissions (security_invoker), so RLS still decides who sees what.

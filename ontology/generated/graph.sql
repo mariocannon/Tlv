@@ -41,6 +41,15 @@ create or replace view public.ontology_edges with (security_invoker = true) as
   select 'Region'::text as src_type, id::text as src_id, 'market of'::text as rel, 'sells into'::text as inverse, 'Brand'::text as dst_type, brand_id::text as dst_id
   from public.regions where brand_id is not null
   union all
+  select 'BrandCheck'::text as src_type, id::text as src_id, 'checks'::text as rel, 'checked by'::text as inverse, 'Brand'::text as dst_type, brand_id::text as dst_id
+  from public.brand_checks where brand_id is not null
+  union all
+  select 'BrandCheck'::text as src_type, id::text as src_id, 'decided by'::text as rel, 'decided'::text as inverse, 'Staff'::text as dst_type, decided_by::text as dst_id
+  from public.brand_checks where decided_by is not null
+  union all
+  select 'PilotLead'::text as src_type, id::text as src_id, 'became'::text as rel, 'came from'::text as inverse, 'Brand'::text as dst_type, brand_id::text as dst_id
+  from public.pilot_leads where brand_id is not null
+  union all
   select 'BatchRegion'::text as src_type, id::text as src_id, 'limits'::text as rel, 'sold in'::text as inverse, 'Batch'::text as dst_type, batch_id::text as dst_id
   from public.batch_regions where batch_id is not null
   union all

@@ -21,8 +21,11 @@ export type Severity = (typeof Severity)[number];
 export const AlertStatus = ["open","resolved"] as const;
 export type AlertStatus = (typeof AlertStatus)[number];
 
-export const LeadStatus = ["new","contacted","pilot","declined"] as const;
+export const LeadStatus = ["new","call","checking","approved","live","declined"] as const;
 export type LeadStatus = (typeof LeadStatus)[number];
+
+export const CheckDecision = ["pending","approved","declined","suspended"] as const;
+export type CheckDecision = (typeof CheckDecision)[number];
 
 /** A company whose products carry Verity tags. Owns its master keys. */
 export interface Brand {
@@ -137,6 +140,39 @@ export interface PilotLead {
   volume: string | null;
   message: string | null;
   status: LeadStatus;
+  /** The brand created for this applicant, once there is one */
+  brand_id: string | null;
+}
+
+/** Due diligence on a brand before any physical tag can be encoded for it. One per brand, reviewed yearly. */
+export interface BrandCheck {
+  id: string;
+  brand_id: string;
+  /** 13-digit NZ Business Number */
+  nzbn: string | null;
+  legal_name: string | null;
+  /** Company is registered and active */
+  company_ok: boolean;
+  company_note: string | null;
+  /** Applicant is a director or has written authority */
+  authority_ok: boolean;
+  authority_note: string | null;
+  /** Brand's trademark is theirs, or they hold a licence */
+  trademark_ok: boolean;
+  trademark_note: string | null;
+  /** Contact email is on the brand's own domain */
+  domain_ok: boolean;
+  domain_note: string | null;
+  /** Product credentials checked (UMF, MPI, licence) or not applicable */
+  credentials_ok: boolean;
+  credentials_note: string | null;
+  decision: CheckDecision;
+  decision_note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  review_due: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 /** A market a brand sells into, as a set of countries, such as Oceania = NZ and AU. */
@@ -176,6 +212,7 @@ export const TABLES = {
   "Alert": "alerts",
   "Staff": "staff",
   "PilotLead": "pilot_leads",
+  "BrandCheck": "brand_checks",
   "Region": "regions",
   "BatchRegion": "batch_regions",
   "Stockist": "stockists"
@@ -287,6 +324,30 @@ export const LINKS = [
     "planned": false
   },
   {
+    "from": "BrandCheck",
+    "prop": "brand_id",
+    "to": "Brand",
+    "verb": "checks",
+    "inverse": "checked by",
+    "planned": false
+  },
+  {
+    "from": "BrandCheck",
+    "prop": "decided_by",
+    "to": "Staff",
+    "verb": "decided by",
+    "inverse": "decided",
+    "planned": false
+  },
+  {
+    "from": "PilotLead",
+    "prop": "brand_id",
+    "to": "Brand",
+    "verb": "became",
+    "inverse": "came from",
+    "planned": false
+  },
+  {
     "from": "BatchRegion",
     "prop": "batch_id",
     "to": "Batch",
@@ -326,7 +387,14 @@ export const ACTIONS = [
     "on": "Tag",
     "by": "staff",
     "via": "encoder register / register_21x / register_static",
-    "effect": "Creates or re-activates a tag in a batch with last_ctr -1"
+    "effect": "Creates or re-activates a tag in a batch with last_ctr -1. Refused by the database unless the brand's check is approved and not overdue (virtual demo tags excepted)"
+  },
+  {
+    "name": "check_brand",
+    "on": "BrandCheck",
+    "by": "staff",
+    "via": "dashboard",
+    "effect": "Records the five checks with notes; approve needs all five and sets a review date a year out; decline or suspend blocks new tags"
   },
   {
     "name": "reset_tag",
@@ -389,6 +457,6 @@ export const ACTIONS = [
     "on": "PilotLead",
     "by": "staff",
     "via": "dashboard",
-    "effect": "status -> contacted / pilot / declined"
+    "effect": "status -> call / checking / approved / live / declined; link to the brand"
   }
 ] as const;
