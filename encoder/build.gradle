@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Verity Encoder: a single-purpose app for staff to encode, check and reset Verity product tags.
+// The NFC code in nz/cardforge/ntag and the desfire helpers are copies of the CardForge app's tested
+// sources; run-tests.sh fails if they drift apart.
+android {
+    namespace 'nz.verity.encoder'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'nz.verity.encoder'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}

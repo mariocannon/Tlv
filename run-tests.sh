@@ -18,3 +18,9 @@ fi
 
 echo "== Ontology: valid and generated files up to date"
 (cd ontology && [ -d node_modules ] || npm ci --silent) && node ontology/gen.mjs --check
+
+echo "== Verity Encoder: shared NFC code matches CardForge's tested copy"
+for f in encoder/src/main/java/nz/cardforge/ntag/*.java encoder/src/main/java/nz/cardforge/desfire/*.java; do
+  cmp -s "$f" "app/src/main/java/${f#encoder/src/main/java/}" || { echo "DRIFT: $f differs from the app copy"; exit 1; }
+done
+echo "Shared NFC code in sync"

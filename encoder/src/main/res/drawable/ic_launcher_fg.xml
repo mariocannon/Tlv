@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Verity mark: a green seal with a tick, inside the 66dp safe zone of a 108dp adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#00000000" android:strokeColor="#5FA584" android:strokeWidth="1.5"
+        android:pathData="M54,25a29,29 0,1 1,-0.01 0z" />
+    <path android:fillColor="#1E6A4C" android:pathData="M54,31a23,23 0,1 1,-0.01 0z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="5"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M43,55 L50.5,62.5 L66,46.5" />
+</vector>

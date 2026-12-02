@@ -216,6 +216,7 @@ order by 2, 3;
 const outputs = {
   "supabase/functions/_shared/ontology.ts": ts(),
   "app/src/main/java/nz/cardforge/verity/Ontology.java": java(),
+  "encoder/src/main/java/nz/verity/encoder/Ontology.java": java().replace("package nz.cardforge.verity;", "package nz.verity.encoder;"),
   "ontology/generated/ontology.md": md(),
   "ontology/generated/graph.sql": graphSql(),
   "ontology/generated/check.sql": checkSql(),

@@ -29,3 +29,8 @@ jobs:
         with:
           name: cardforge-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verity-encoder-apk
+          path: encoder/build/outputs/apk/debug/*.apk
