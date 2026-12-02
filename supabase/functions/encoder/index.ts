@@ -1,6 +1,6 @@
 // Verity encoder API, called by the CardForge app (staff only, JWT required).
 // POST /functions/v1/encoder  { action, ... }
-//   list_batches                      -> batches with brand + product
+//   list_batches                      -> batches with brand + product (+ whether the brand passed its brand check)
 //   tag_keys   { batch_id, uid }      -> the five AES keys for this tag + the URL template to write
 //   register   { batch_id, uid }      -> records the tag as encoded and active
 //   reset_keys { uid }                -> current keys of an encoded tag, so the app can wipe it back to factory
@@ -10,8 +10,9 @@
 //   test_create { batch_id }          -> makes a virtual test tag (no hardware) in a batch
 //   test_tap   { tag_id }             -> the virtual tag "taps": returns a fresh signed tap URL
 //   test_old_link { tag_id }          -> the previous URL of a virtual tag (to demo a copied link)
-// MVP note: keys travel to the phone over TLS for one tag at a time. Production should wrap them
-// to a per-session device key (see the spec, section 5.3).
+// Physical tags are only issued for brands whose brand check is approved and not overdue (the database
+// enforces this too). MVP note: keys travel to the phone over TLS for one tag at a time. Production should
+// wrap them to a per-session device key (see the spec, section 5.3).
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { bytesToHex, hexToBytes, simulateTap, tagKeys, type BrandKeys } from "../_shared/ntag.ts";
 
