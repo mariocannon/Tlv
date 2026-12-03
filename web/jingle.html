@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader Jingle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a bench test tool. One status strip, a big LED, the controls, then the packet log. */
+:root {
+  --bg: #F2F4F3; --surface: #FFFFFF; --ink: #15201C; --muted: #5C6964; --line: #D6DDDA;
+  --accent: #0E6E57; --accent-ink: #FFFFFF; --bad: #A6333A; --bad-soft: #F8E5E6; --warn: #A1620B; --warn-soft: #FBF0DC;
+  --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0E1513; --surface: #16201D; --ink: #E7EEEB; --muted: #9AA8A3; --line: #2A3732;
+    --accent: #3FBF98; --accent-ink: #062019; --bad: #F08A8F; --bad-soft: #3D1C1F; --warn: #E6B25A; --warn-soft: #3A2C12; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #0E1513; --surface: #16201D; --ink: #E7EEEB; --muted: #9AA8A3; --line: #2A3732;
+  --accent: #3FBF98; --accent-ink: #062019; --bad: #F08A8F; --bad-soft: #3D1C1F; --warn: #E6B25A; --warn-soft: #3A2C12; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 18px; }
+h1 { font-family: var(--display); font-size: 26px; margin: 0; text-wrap: balance; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.stage { display: grid; grid-template-columns: auto 1fr; gap: 20px; align-items: center; }
+.led { width: 96px; height: 96px; border-radius: 50%; background: #2B2F2E; border: 6px solid #3A403E; transition: background .05s, box-shadow .05s; }
+.note { font-family: var(--display); font-size: 40px; line-height: 1; }
+.lyric { font-size: 18px; min-height: 27px; }
+.progress { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
+.progress span { display: block; height: 100%; width: 0; background: var(--accent); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.field { display: grid; gap: 4px; }
+.field label { font-size: 13px; font-weight: 600; }
+input, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 120px; }
+button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 9px 16px; border-radius: 8px; font-weight: 600; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.status { font-size: 14px; padding: 10px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); }
+.status.ok { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.status.err { background: var(--bad-soft); color: var(--bad); }
+.log { font-family: var(--mono); font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+@media (max-width: 480px) { .stage { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
+@media (prefers-reduced-motion: reduce) { .led { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>Reader Jingle</h1>
+    <p class="muted">Present an accepted card and the reader plays 10 seconds of Jingle Bells on its buzzer and LED. Other cards get a red flash and no beep. Runs in Chrome or Edge, nothing to install.</p>
+  </div>
+
+  <div class="status" id="status">Not connected. Try <b>Simulate</b> first, or connect a USB-RS485 adapter.</div>
+
+  <section class="card">
+    <div class="stage">
+      <div class="led" id="led" aria-hidden="true"></div>
+      <div style="display:grid;gap:8px;min-width:0">
+        <div class="note" id="note">♪</div>
+        <div class="lyric" id="lyric">&nbsp;</div>
+        <div class="progress"><span id="bar"></span></div>
+      </div>
+    </div>
+    <div class="row">
+      <button class="primary" id="btn-connect" type="button">Connect reader</button>
+      <button id="btn-play" type="button" disabled>Play now on reader</button>
+      <button id="btn-sim" type="button">Simulate</button>
+      <button id="btn-stop" type="button" disabled>Stop</button>
+    </div>
+    <div class="row">
+      <div class="field"><label for="baud">Baud</label><select id="baud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div>
+      <div class="field"><label for="addr">OSDP address</label><input id="addr" type="number" min="0" max="126" value="0"></div>
+      <div class="field"><label for="secs">Length (seconds)</label><input id="secs" type="number" min="3" max="60" value="10"></div>
+      <div class="field"><label for="fmt">Card format</label><select id="fmt"><option value="W34" selected>34-bit (16 site + 16 card)</option><option value="W26">26-bit (8 site + 16 card)</option><option value="RAW48">48-bit (16 site + 32 card)</option></select></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <b>Accepted cards</b>
+    <div class="field"><label for="allow">One per line: <span style="font-family:var(--mono)">site/card</span> or a range <span style="font-family:var(--mono)">site/first-last</span></label>
+      <textarea id="allow" rows="4" spellcheck="false" style="font:13px/1.5 var(--mono);color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%">21/1001-1040</textarea></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="any" style="width:auto"> Accept any card</label>
+    <div class="muted" style="font-size:13px" id="lastcard">Last card: none yet</div>
+  </section>
+
+  <section class="card">
+    <b>Setup</b>
+    <ol>
+      <li>Use a <b>spare reader on the bench</b>, not one wired to the GX. Only one controller can drive a reader at a time.</li>
+      <li>Power it from 12 V and wire its RS485 A/B to a USB-RS485 adapter. FTDI- or CP2102-based adapters work on Windows without a driver.</li>
+      <li>In the Protege Config App, set the reader's Output Mode to <b>OSDP</b>.</li>
+      <li>Plug in the adapter, tap <b>Connect reader</b> and pick the port. Leave this tab open and present a card.</li>
+    </ol>
+    <p class="muted" style="font-size:13px">OSDP buzzers have one tone, so you get the rhythm of the song, and the LED flashes red, green and white per note. Some readers also give their own short beep the moment any card is read. No reply? Swap A/B, try another baud rate or address 1. Some company laptops also block USB serial devices.</p>
+  </section>
+
+  <section class="card">
+    <b>Packet log</b>
+    <div class="log" id="log" aria-live="off"></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  // ------------------------------------------------------------------ the tune (public domain, 1857)
+  const VERSE = [["E",1,"Jin-"],["E",1,"-gle"],["E",2,"bells,"],["E",1,"jin-"],["E",1,"-gle"],["E",2,"bells,"],
+                 ["E",1,"jin-"],["G",1,"-gle"],["C",1.5,"all"],["D",0.5,"the"],["E",4,"way!"]];
+  const MID1 = [["F",1,"Oh"],["F",1,"what"],["F",1.5,"fun"],["F",0.5,"it"],["F",1,"is"],["E",1,"to"],["E",1,"ride"],["E",0.5,"in"],["E",0.5,"a"],
+                ["E",1,"one"],["D",1,"horse"],["D",1,"o-"],["E",1,"-pen"],["D",2,"sleigh,"],["G",2,"hey!"]];
+  const MID2 = [["F",1,"Oh"],["F",1,"what"],["F",1,"fun"],["F",1,"it"],["F",1,"is"],["E",1,"to"],["E",1,"ride"],["E",0.5,"in"],["E",0.5,"a"],
+                ["G",1,"one"],["G",1,"horse"],["F",1,"o-"],["D",1,"-pen"],["C",4,"sleigh!"]];
+  const SONG = VERSE; // "Jingle bells, jingle bells, jingle all the way!" = 15 beats
+  void MID1; void MID2;
+  // OSDP colours: 1 red, 2 green, 3 amber, 7 white
+  const NOTE_COLOUR = { C: 1, D: 3, E: 2, F: 1, G: 7 };
+  const CSS_COLOUR = { 1: "#E5383B", 2: "#2DC653", 3: "#F4A21D", 7: "#FFFFFF" };
+
+  // ------------------------------------------------------------------ OSDP
+  const SOM = 0x53, CMD_POLL = 0x60, CMD_LED = 0x69, CMD_BUZ = 0x6A;
+  const REPLIES = { 0x40: "ACK", 0x41: "NAK", 0x45: "PDID", 0x48: "LSTATR", 0x50: "RAW card", 0x53: "KEYPAD", 0x76: "CCRYPT" };
+
+  function crc16(bytes) { // CRC-16/CCITT, poly 0x1021, seed 0x1D0F (OSDP)
+    let crc = 0x1D0F;
+    for (const b of bytes) {
+      crc ^= b << 8;
+      for (let i = 0; i < 8; i++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+    return crc;
+  }
+  function packet(addr, seq, cmd, data) {
+    data = data || [];
+    const len = 5 + 1 + data.length + 2;
+    const head = [SOM, addr & 0x7F, len & 0xFF, len >> 8, 0x04 | (seq & 3), cmd, ...data];
+    const c = crc16(head);
+    return Uint8Array.from([...head, c & 0xFF, c >> 8]);
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const buz = (on, off = 0, count = 1, tone = 2) => [0, tone, clamp(on, 1, 255), clamp(off, 0, 255), count];
+  function led(colour, hold) {
+    const t = clamp(hold, 1, 0xFFFF);
+    return [0, 0, 2, 1, 0, colour, colour, t & 0xFF, t >> 8, 0, 0, 0, 0, 0];
+  }
+  const hex = a => Array.from(a, b => b.toString(16).padStart(2, "0")).join(" ");
+  window.__osdp = { crc16, packet, buz, led }; // exposed for testing
+
+  // ------------------------------------------------------------------ UI helpers
+  const $ = id => document.getElementById(id);
+  const logEl = $("log");
+  function log(line) { logEl.textContent += line + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+  function status(msg, kind) { const s = $("status"); s.innerHTML = msg; s.className = "status" + (kind ? " " + kind : ""); }
+  function showLed(colour) {
+    const l = $("led");
+    if (colour) { l.style.background = CSS_COLOUR[colour]; l.style.boxShadow = `0 0 36px ${CSS_COLOUR[colour]}`; }
+    else { l.style.background = ""; l.style.boxShadow = ""; }
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // ------------------------------------------------------------------ serial
+  let port = null, writer = null, reader = null, rx = [], seq = 0, playing = false, stopFlag = false, audio = null;
+
+  async function readLoop() {
+    try {
+      while (port && port.readable) {
+        reader = port.readable.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value) rx.push(...value);
+          }
+        } finally { reader.releaseLock(); }
+      }
+    } catch (e) { /* port closed or unplugged */ }
+  }
+
+  async function waitReply(timeoutMs) {
+    const end = performance.now() + timeoutMs;
+    while (performance.now() < end) {
+      const i = rx.indexOf(SOM);
+      if (i > 0) rx.splice(0, i);
+      if (rx.length >= 8 && rx[0] === SOM) {
+        const len = rx[2] | (rx[3] << 8);
+        if (len < 8 || len > 256) { rx.shift(); continue; }
+        if (rx.length >= len) {
+          const p = rx.splice(0, len);
+          const c = crc16(p.slice(0, -2));
+          if ((c & 0xFF) !== p[len - 2] || (c >> 8) !== p[len - 1]) continue;
+          return { code: p[5], data: p.slice(6, -2) };
+        }
+      }
+      await sleep(5);
+    }
+    return null;
+  }
+
+  const nextSeq = () => { seq = seq === 3 ? 1 : seq + 1; };
+
+  async function send(cmd, data, label) {
+    const addr = clamp(parseInt($("addr").value, 10) || 0, 0, 126);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const p = packet(addr, seq, cmd, data);
+      rx.length = 0;
+      await writer.write(p);
+      const quiet = cmd === CMD_POLL;
+      if (!quiet) log("→ " + label.padEnd(14) + hex(p));
+      const r = await waitReply(250);
+      if (!r) continue;
+      if (!quiet || r.code !== 0x40) log("← " + (REPLIES[r.code] || "0x" + r.code.toString(16)) + (r.data.length ? " " + hex(r.data) : ""));
+      if (r.code === 0x41) {
+        if (r.data[0] === 0x04) { seq = 0; continue; } // sequence error: resync
+        throw new Error(`Reader refused ${label} (NAK reason ${r.data[0]}). If it was set up with a secure channel, reset it in the Config App.`);
+      }
+      nextSeq();
+      return r;
+    }
+    throw new Error("No reply from the reader. Check 12 V power, swap A/B, and check the baud rate, address and that Output Mode is OSDP.");
+  }
+
+  $("btn-connect").addEventListener("click", async () => {
+    if (!("serial" in navigator)) {
+      status("This browser can't talk to USB serial devices. Use <b>Chrome</b> or <b>Edge</b> on a computer (not a phone or Safari/Firefox).", "err");
+      return;
+    }
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: parseInt($("baud").value, 10), dataBits: 8, stopBits: 1, parity: "none" });
+      writer = port.writable.getWriter();
+      readLoop();
+      seq = 0;
+      status("Port open. Checking for the reader…");
+      const r = await send(CMD_POLL, [], "POLL");
+      status(`Reader online (${REPLIES[r.code] || r.code}). Present a card.`, "ok");
+      $("btn-play").disabled = false;
+      $("btn-connect").disabled = true;
+      pollLoop();
+    } catch (e) {
+      if (e && e.name === "NotFoundError") { status("No port picked. Plug in the adapter and try again."); return; }
+      status(esc(e.message || String(e)), "err");
+      await closePort();
+    }
+  });
+  const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+  async function closePort() {
+    try { if (reader) await reader.cancel(); } catch (e) {}
+    try { if (writer) { writer.releaseLock(); } } catch (e) {}
+    try { if (port) await port.close(); } catch (e) {}
+    port = writer = reader = null;
+    $("btn-play").disabled = true; $("btn-connect").disabled = false;
+  }
+
+  // ------------------------------------------------------------------ cards
+  let armed = false, playRequest = false;
+  const FMT = { W34: [16, 16], W26: [8, 16], RAW48: [16, 32] };
+
+  function decodeCard(d) {
+    // osdp_RAW: reader, format code (0 raw, 1 Wiegand), bit count (LE), data bytes (MSB first)
+    const fmtCode = d[1], nbits = d[2] | (d[3] << 8);
+    let bits = "";
+    for (let i = 0; i < nbits; i++) bits += (d[4 + (i >> 3)] >> (7 - (i & 7))) & 1;
+    const [sb, cb] = FMT[$("fmt").value];
+    let payload = bits;
+    if (bits.length === sb + cb + 2) payload = bits.slice(1, -1); // strip Wiegand parity bits
+    if (payload.length < sb + cb) return { nbits, site: null, card: null };
+    return { nbits, fmtCode, site: parseInt(payload.slice(0, sb), 2), card: parseInt(payload.slice(sb, sb + cb), 2) };
+  }
+
+  function isAccepted(c) {
+    if ($("any").checked) return true;
+    if (c.site == null) return false;
+    for (const raw of $("allow").value.split(/\n+/)) {
+      const m = raw.trim().match(/^(\d+)\s*\/\s*(\d+)(?:\s*-\s*(\d+))?$/);
+      if (!m) continue;
+      const site = +m[1], lo = +m[2], hi = m[3] ? +m[3] : lo;
+      if (c.site === site && c.card >= lo && c.card <= hi) return true;
+    }
+    return false;
+  }
+
+  async function denied() {
+    await send(CMD_LED, led(1, 10), "LED denied");  // red for 1 s, no beep
+    showLed(1); setTimeout(() => showLed(0), 1000);
+  }
+
+  async function pollLoop() {
+    armed = true;
+    try {
+      while (port) {
+        if (playRequest) { playRequest = false; await play(true); continue; }
+        const r = await send(CMD_POLL, [], "POLL");
+        if (r.code === 0x50) {
+          const c = decodeCard(r.data);
+          const label = c.site != null ? `${c.site}/${c.card}` : "unreadable";
+          const ok = isAccepted(c);
+          $("lastcard").textContent = `Last card: ${label} (${c.nbits} bits) · ${ok ? "accepted" : "denied"} · ${new Date().toLocaleTimeString("en-NZ")}`;
+          log(`★ card ${label} (${c.nbits} bits) → ${ok ? "ACCEPTED" : "denied"}`);
+          if (ok) { status(`Card ${label} accepted 🎄`, "ok"); await play(true); }
+          else { status(`Card ${label} not on the list. No jingle.`, "err"); await denied(); }
+        }
+        await sleep(120);
+      }
+    } catch (e) {
+      status(esc(e.message || String(e)), "err");
+      await closePort();
+    } finally { armed = false; }
+  }
+
+  // ------------------------------------------------------------------ playback
+  function beep(seconds) { // simulate the reader's single-tone piezo
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "square"; o.frequency.value = 2730;
+    const t = audio.currentTime;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.08, t + 0.005);
+    g.gain.setValueAtTime(0.08, t + seconds - 0.01); g.gain.linearRampToValueAtTime(0, t + seconds);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + seconds + 0.02);
+  }
+
+  async function play(onReader) {
+    if (playing) return;
+    playing = true; stopFlag = false;
+    $("btn-stop").disabled = false; $("btn-sim").disabled = true; $("btn-play").disabled = true;
+    const total = SONG.reduce((a, n) => a + n[1], 0);
+    const secs = clamp(parseFloat($("secs").value) || 10, 3, 60), beat = secs / total;
+    let elapsed = 0;
+    const t0 = performance.now();
+    try {
+      for (const [note, beats, word] of SONG) {
+        if (stopFlag) break;
+        const dur = beats * beat;
+        const onSec = Math.max(1, Math.round(dur * 10 * 0.75)) / 10;
+        const colour = NOTE_COLOUR[note];
+        $("note").textContent = note; $("lyric").textContent = word;
+        $("bar").style.width = (elapsed / total * 100) + "%";
+        showLed(colour);
+        setTimeout(() => showLed(0), onSec * 1000);
+        if (onReader) {
+          await send(CMD_LED, led(colour, Math.round(dur * 10)), "LED " + note);
+          await send(CMD_BUZ, buz(Math.round(onSec * 10)), "BUZ " + note);
+        } else {
+          beep(onSec);
+        }
+        elapsed += beats;
+        const target = t0 + elapsed * beat * 1000; // stay on the beat even if a packet was slow
+        await sleep(Math.max(0, target - performance.now()));
+      }
+      if (onReader) await send(CMD_BUZ, buz(1, 0, 1, 1), "BUZ off");
+      $("bar").style.width = stopFlag ? $("bar").style.width : "100%";
+      status(stopFlag ? "Stopped." : onReader ? (armed ? "Done. Waiting for the next card…" : "Done. Merry Christmas! 🎄") : "Simulation done. That's what the reader will play.", stopFlag ? "" : "ok");
+    } catch (e) {
+      status(esc(e.message || String(e)), "err");
+    } finally {
+      playing = false; showLed(0);
+      $("btn-stop").disabled = true; $("btn-sim").disabled = false; $("btn-play").disabled = !port;
+      $("note").textContent = "♪"; $("lyric").innerHTML = "&nbsp;";
+    }
+  }
+
+  $("btn-play").addEventListener("click", () => { playRequest = true; });
+  $("btn-sim").addEventListener("click", () => { status("Simulating: beeps play through your speakers."); play(false); });
+  $("btn-stop").addEventListener("click", () => { stopFlag = true; });
+  if (navigator.serial) navigator.serial.addEventListener("disconnect", () => { status("Adapter unplugged.", "err"); closePort(); });
+})();
+</script>
+</body>
+</html>
