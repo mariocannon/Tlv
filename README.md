@@ -2,6 +2,8 @@
 
 An Android app that encodes MIFARE DESFire EV1/EV2/EV3 cards with **your own AES keys** from the phone. It also prints the exact Protege Config App settings, including the **Keyslot hex TLV**, so your ICT reader (OSDP output) can read the cards.
 
+> **Issuing cards day to day?** See the [end-user manual](docs/USER_MANUAL.md) for step-by-step encoding, batching, phone credentials and troubleshooting. The rest of this README is the technical reference.
+
 ## How it fits together
 
 ```
